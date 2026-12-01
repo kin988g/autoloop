@@ -3,6 +3,7 @@ import { Bot, Cloud, Save, Sparkles, SquareTerminal, WandSparkles } from "lucide
 import { useConfigDraft } from "../hooks/useConfigDraft";
 import { AGENT_ACCESS, type AppConfig } from "../types";
 import { Field, SaveBar, Toggle } from "../components/ui";
+import { agentHelp } from "../fieldHelp";
 
 export function AgentsPage() {
   const { draft, dirty, setDraft, reset, save } = useConfigDraft();
@@ -53,15 +54,16 @@ export function AgentsPage() {
           icon={<WandSparkles size={16} strokeWidth={1.75} />}
           enabled={claude.enabled}
           onToggle={(enabled) => patchAgents({ claude: { ...claude, enabled } })}
+          help={agentHelp.claudeEnabled}
         >
-          <Field label="Claude bin（可选）">
+          <Field label="Claude bin（可选）" help={agentHelp.claudeBin}>
             <input
               value={claude.bin ?? ""}
               placeholder="claude"
               onChange={(event) => patchAgents({ claude: { ...claude, bin: event.target.value || undefined } })}
             />
           </Field>
-          <Field label="Claude defaultAccess">
+          <Field label="Claude defaultAccess" help={agentHelp.claudeAccess}>
             <select
               value={claude.defaultAccess ?? ""}
               onChange={(event) => patchAgents({ claude: { ...claude, defaultAccess: event.target.value || undefined } })}
@@ -83,8 +85,9 @@ export function AgentsPage() {
           icon={<Sparkles size={16} strokeWidth={1.75} />}
           enabled={codex.enabled}
           onToggle={(enabled) => patchAgents({ codex: { ...codex, enabled } })}
+          help={agentHelp.codexEnabled}
         >
-          <Field label="Codex bin（可选）" className="span-2">
+          <Field label="Codex bin（可选）" className="span-2" help={agentHelp.codexBin}>
             <input
               value={codex.bin ?? ""}
               placeholder="codex"
@@ -100,8 +103,9 @@ export function AgentsPage() {
           icon={<Bot size={16} strokeWidth={1.75} />}
           enabled={cursor.enabled}
           onToggle={(enabled) => patchAgents({ cursor: { ...cursor, enabled } })}
+          help={agentHelp.cursorEnabled}
         >
-          <Field label="Cursor bin（可选）" className="span-2">
+          <Field label="Cursor bin（可选）" className="span-2" help={agentHelp.cursorBin}>
             <input
               value={cursor.bin ?? ""}
               placeholder="agent"
@@ -117,11 +121,12 @@ export function AgentsPage() {
           icon={<Cloud size={16} strokeWidth={1.75} />}
           enabled={doubao.enabled}
           onToggle={(enabled) => patchAgents({ doubao: { ...doubao, enabled } })}
+          help={agentHelp.doubaoEnabled}
         >
           <p className="muted" style={{ margin: "-4px 0 10px", gridColumn: "1 / -1" }}>
             API Key 从 Secrets 中按名称读取，也可回退到环境变量 ARK_API_KEY / DOUBAO_API_KEY。
           </p>
-          <Field label="Base URL">
+          <Field label="Base URL" help={agentHelp.doubaoBaseUrl}>
             <input
               value={doubao.baseUrl ?? ""}
               placeholder="https://ark.cn-beijing.volces.com/api/v3"
@@ -130,7 +135,7 @@ export function AgentsPage() {
               }
             />
           </Field>
-          <Field label="默认模型 / Endpoint ID">
+          <Field label="默认模型 / Endpoint ID" help={agentHelp.doubaoModel}>
             <input
               value={doubao.model ?? ""}
               placeholder="doubao-seed-1-6-250615"
@@ -139,7 +144,7 @@ export function AgentsPage() {
               }
             />
           </Field>
-          <Field label="API Key Secret 名称" className="span-2">
+          <Field label="API Key Secret 名称" className="span-2" help={agentHelp.doubaoSecret}>
             <input
               value={doubao.apiKeySecret ?? ""}
               placeholder="ARK_API_KEY"
@@ -157,6 +162,7 @@ export function AgentsPage() {
           icon={<SquareTerminal size={16} strokeWidth={1.75} />}
           enabled={command.enabled}
           onToggle={(enabled) => patchAgents({ command: { enabled } })}
+          help={agentHelp.commandEnabled}
         >
           <p className="muted" style={{ margin: "0 0 8px" }}>
             启用后，规则可将 adapter 设为 command，直接执行本机命令并把 {"{prompt}"} 替换为规则指令。
@@ -167,13 +173,13 @@ export function AgentsPage() {
       <section className="panel">
         <h3>Hub</h3>
         <div className="form-grid">
-          <Field label="host">
+          <Field label="host" help={agentHelp.hubHost}>
             <input
               value={draft.hub.host}
               onChange={(event) => setDraft((current) => ({ ...current, hub: { ...current.hub, host: event.target.value } }))}
             />
           </Field>
-          <Field label="port">
+          <Field label="port" help={agentHelp.hubPort}>
             <input
               type="number"
               min={1}
@@ -184,7 +190,7 @@ export function AgentsPage() {
               }
             />
           </Field>
-          <Field label="publicUrl（可选，卡片外链）">
+          <Field label="publicUrl（可选，卡片外链）" help={agentHelp.hubPublicUrl}>
             <input
               type="url"
               value={draft.hub.publicUrl ?? ""}
@@ -194,7 +200,7 @@ export function AgentsPage() {
               }
             />
           </Field>
-          <Field label="timezone">
+          <Field label="timezone" help={agentHelp.hubTimezone}>
             <input
               value={draft.hub.timezone}
               placeholder="Asia/Shanghai"
@@ -207,20 +213,20 @@ export function AgentsPage() {
       <section className="panel">
         <h3>Worker</h3>
         <div className="form-grid">
-          <Field label="启用">
+          <Field label="启用" help={agentHelp.workerEnabled}>
             <Toggle
               checked={draft.worker.enabled}
               onChange={(enabled) => setDraft((current) => ({ ...current, worker: { ...current.worker, enabled } }))}
               label="enabled"
             />
           </Field>
-          <Field label="name">
+          <Field label="name" help={agentHelp.workerName}>
             <input
               value={draft.worker.name}
               onChange={(event) => setDraft((current) => ({ ...current, worker: { ...current.worker, name: event.target.value } }))}
             />
           </Field>
-          <Field label="capacity" hint="默认 2">
+          <Field label="capacity" hint="默认 2" help={agentHelp.workerCapacity}>
             <input
               type="number"
               min={1}
@@ -233,7 +239,7 @@ export function AgentsPage() {
               }
             />
           </Field>
-          <Field label="pollTimeoutMs" hint="默认 30000">
+          <Field label="pollTimeoutMs" hint="默认 30000" help={agentHelp.workerPoll}>
             <input
               type="number"
               min={0}
@@ -261,6 +267,7 @@ function AgentCard({
   icon,
   enabled,
   onToggle,
+  help,
   children,
 }: {
   tone: string;
@@ -269,6 +276,7 @@ function AgentCard({
   icon: ReactNode;
   enabled: boolean;
   onToggle: (enabled: boolean) => void;
+  help?: ReactNode;
   children?: ReactNode;
 }) {
   return (
@@ -281,7 +289,7 @@ function AgentCard({
             <p>{subtitle}</p>
           </div>
         </div>
-        <Toggle checked={enabled} onChange={onToggle} ariaLabel={`启用 ${title}`} />
+        <Toggle checked={enabled} onChange={onToggle} ariaLabel={`启用 ${title}`} help={help} helpLabel={`启用 ${title}`} />
       </div>
       {children ? <div className="form-grid">{children}</div> : null}
     </section>

@@ -4,6 +4,7 @@ import { api, ApiError } from "../api";
 import { useHub } from "../context";
 import { COMMON_SECRET_KEYS, type SecretKey } from "../types";
 import { Empty, Field } from "../components/ui";
+import { secretHelp } from "../fieldHelp";
 
 export function SecretsPage() {
   const { toast } = useHub();
@@ -86,7 +87,7 @@ export function SecretsPage() {
           ))}
         </div>
         <div className="form-grid">
-          <Field label="密钥名">
+          <Field label="密钥名" help={secretHelp.name}>
             <input list="common-secrets" value={name} onChange={(event) => setName(event.target.value)} placeholder="例如 WEBHOOK_URL" />
             <datalist id="common-secrets">
               {COMMON_SECRET_KEYS.map((key) => (
@@ -94,7 +95,7 @@ export function SecretsPage() {
               ))}
             </datalist>
           </Field>
-          <Field label="密钥值（输入时掩码，提交后不再回显）">
+          <Field label="密钥值（输入时掩码，提交后不再回显）" help={secretHelp.value}>
             <input type="password" autoComplete="new-password" value={value} onChange={(event) => setValue(event.target.value)} />
           </Field>
         </div>
