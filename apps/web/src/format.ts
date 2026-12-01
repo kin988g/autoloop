@@ -38,6 +38,57 @@ export function formatRelative(ts?: number | null, now = Date.now()): string {
   return formatDateTime(ts);
 }
 
+/** True while `formatRelative` still changes as time passes. Absolute dates do not tick. */
+export function relativeTimeTicks(ts?: number | null, now = Date.now()): boolean {
+  const ms = toMillis(ts);
+  if (ms === null) return false;
+  const diff = Math.round((now - ms) / 1000);
+  if (diff < 0) return -diff < 3600;
+  return diff < 86400 * 7;
+}
+
+/** Uptime sampled at `sampledAt`, projected to `now`. */
+export function extrapolatedUptimeMs(uptimeMs: number, sampledAt: number | null | undefined, now: number): number {
+  const base = Number.isFinite(uptimeMs) ? Math.max(0, uptimeMs) : 0;
+  if (typeof sampledAt !== "number" || !Number.isFinite(sampledAt)) return base;
+  return base + Math.max(0, now - sampledAt);
+}
+
+const LABEL_PROBE_PRECISION_MS = 250;
+const LABEL_MIN_DELAY_MS = 250;
+const LABEL_MAX_DELAY_MS = 60 * 60 * 1000;
+const LABEL_HORIZON_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Delay until `labelAt` changes, aligned to the next displayed unit
+ * (second, minute, hour, or day) instead of a fixed poll.
+ * Stable labels wait up to an hour so a sleeping tab still catches up.
+ */
+export function msUntilLabelChange(labelAt: (at: number) => string, now: number): number {
+  const current = labelAt(now);
+  const horizon = now + LABEL_HORIZON_MS;
+  let step = 1000;
+  let cursor = now;
+  while (cursor < horizon) {
+    const next = Math.min(cursor + step, horizon);
+    if (labelAt(next) !== current) {
+      let lo = cursor;
+      let hi = next;
+      while (hi - lo > LABEL_PROBE_PRECISION_MS) {
+        const mid = lo + Math.floor((hi - lo) / 2);
+        if (labelAt(mid) !== current) hi = mid;
+        else lo = mid;
+      }
+      return Math.min(LABEL_MAX_DELAY_MS, Math.max(LABEL_MIN_DELAY_MS, hi - now));
+    }
+    cursor = next;
+    const elapsed = cursor - now;
+    if (elapsed >= 3_600_000) step = 5 * 60_000;
+    else if (elapsed >= 120_000) step = 30_000;
+  }
+  return LABEL_MAX_DELAY_MS;
+}
+
 export function formatUptime(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return "—";
   const total = Math.floor(ms / 1000);

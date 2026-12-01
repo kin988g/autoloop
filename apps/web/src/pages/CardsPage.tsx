@@ -2,7 +2,8 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Bell, CheckCircle2, CircleDot, Inbox } from "lucide-react";
 import { api, ApiError } from "../api";
 import { useHub } from "../context";
-import { formatDateTime, formatRelative } from "../format";
+import { RelativeTime } from "../components/LiveTime";
+import { formatDateTime } from "../format";
 import type { Card, CardStatus } from "../types";
 import { Empty, Field, StatusChip } from "../components/ui";
 
@@ -153,7 +154,7 @@ function CardPanel({
         <div>
           <h4>{card.title}</h4>
           <div className="dim" style={{ marginTop: 4 }}>
-            {card.ruleName || "未命名规则"} · {card.lane || "default"} · {formatRelative(card.createdAt)}
+            {card.ruleName || "未命名规则"} · {card.lane || "default"} · <RelativeTime ts={card.createdAt} />
           </div>
         </div>
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>

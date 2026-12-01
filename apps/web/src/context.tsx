@@ -44,6 +44,8 @@ interface HubContextValue {
   token: string;
   setConnection: (baseUrl: string, token: string) => void;
   health: Healthz | null;
+  /** Wall time when `health.uptimeMs` was sampled, so the console can tick uptime locally. */
+  healthSampledAt: number | null;
   state: HubState | null;
   config: AppConfig;
   rules: Rule[];
@@ -71,6 +73,7 @@ export function HubProvider({ children }: { children: ReactNode }) {
   const [baseUrl, setBaseUrl] = useState(getStoredBaseUrl);
   const [token, setToken] = useState(getStoredToken);
   const [health, setHealth] = useState<Healthz | null>(null);
+  const [healthSampledAt, setHealthSampledAt] = useState<number | null>(null);
   const [state, setState] = useState<HubState | null>(null);
   const [online, setOnline] = useState(true);
   const [live, setLive] = useState<LiveMode>("connecting");
@@ -102,6 +105,7 @@ export function HubProvider({ children }: { children: ReactNode }) {
         api.getState(),
       ]);
       setHealth(nextHealth);
+      setHealthSampledAt(Date.now());
       setState(nextState);
       setOnline(true);
       setLastError(null);
@@ -201,6 +205,7 @@ export function HubProvider({ children }: { children: ReactNode }) {
       token,
       setConnection,
       health,
+      healthSampledAt,
       state,
       config: state ? parseAppConfig(state.config) : cloneConfig(DEFAULT_CONFIG),
       rules: state?.rules ?? [],
@@ -224,6 +229,7 @@ export function HubProvider({ children }: { children: ReactNode }) {
       token,
       setConnection,
       health,
+      healthSampledAt,
       state,
       online,
       live,

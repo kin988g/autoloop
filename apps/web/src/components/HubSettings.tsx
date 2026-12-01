@@ -1,28 +1,30 @@
 import { useState } from "react";
 import { api, ApiError, DEFAULT_BASE_URL } from "../api";
 import { useHub } from "../context";
-import { formatUptime } from "../format";
 import { Modal, Field } from "./ui";
+import { LiveUptime } from "./LiveTime";
 
 export function HubSettings() {
-  const { settingsOpen, setSettingsOpen, baseUrl, token, setConnection, health, toast } = useHub();
+  const { settingsOpen, setSettingsOpen, baseUrl, token, setConnection, health, healthSampledAt, toast } = useHub();
   const [draftUrl, setDraftUrl] = useState(baseUrl);
   const [draftToken, setDraftToken] = useState(token);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<string | null>(null);
+  const [testUptime, setTestUptime] = useState<{ version: string; uptimeMs: number; sampledAt: number } | null>(null);
 
   if (!settingsOpen) return null;
 
   const test = async () => {
     setTesting(true);
     setTestResult(null);
+    setTestUptime(null);
     try {
       const result = await api.healthz({ baseUrl: draftUrl.trim(), token: draftToken.trim() });
-      setTestResult(
-        result.ok
-          ? `连接成功 · 版本 ${result.version} · 已运行 ${formatUptime(result.uptimeMs)}`
-          : "已连通，但健康检查未返回 ok",
-      );
+      if (result.ok) {
+        setTestUptime({ version: result.version, uptimeMs: result.uptimeMs, sampledAt: Date.now() });
+      } else {
+        setTestResult("已连通，但健康检查未返回 ok");
+      }
     } catch (error) {
       setTestResult(error instanceof ApiError ? error.message : "连接失败");
     } finally {
@@ -54,8 +56,15 @@ export function HubSettings() {
       </Field>
       {health ? (
         <p className="muted">
-          当前已连接版本 <strong>{health.version}</strong>，运行时长 {formatUptime(health.uptimeMs)}。
+          当前已连接版本 <strong>{health.version}</strong>，运行时长{" "}
+          <LiveUptime uptimeMs={health.uptimeMs} sampledAt={healthSampledAt} />。
         </p>
+      ) : null}
+      {testUptime ? (
+        <div className="banner info">
+          连接成功 · 版本 {testUptime.version} · 已运行{" "}
+          <LiveUptime uptimeMs={testUptime.uptimeMs} sampledAt={testUptime.sampledAt} />
+        </div>
       ) : null}
       {testResult ? <div className="banner info">{testResult}</div> : null}
       <div className="toolbar" style={{ marginTop: 16, marginBottom: 0, justifyContent: "space-between" }}>

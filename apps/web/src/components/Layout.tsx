@@ -11,7 +11,7 @@ import {
   Workflow,
 } from "lucide-react";
 import { useHub, type PageId } from "../context";
-import { formatRelative, formatUptime } from "../format";
+import { LiveUptime, RelativeTime } from "./LiveTime";
 import { HubSettings } from "./HubSettings";
 import { Toasts } from "./ui";
 
@@ -47,6 +47,7 @@ export function Layout({ children }: { children: ReactNode }) {
     live,
     lastError,
     lastUpdatedAt,
+    healthSampledAt,
     refreshing,
     refresh,
     setSettingsOpen,
@@ -121,7 +122,9 @@ export function Layout({ children }: { children: ReactNode }) {
               <span className={`dot ${online && health?.ok ? "ok" : "danger"}`} />
               <strong>{online && health?.ok ? "ok" : "离线"}</strong>
               <span>{health?.version ?? "—"}</span>
-              <span>{health ? formatUptime(health.uptimeMs) : "—"}</span>
+              <span>
+                {health ? <LiveUptime uptimeMs={health.uptimeMs} sampledAt={healthSampledAt} /> : "—"}
+              </span>
             </span>
             <span className="pill" title="实时订阅">
               <span className={`dot ${live === "live" ? "live" : live === "polling" ? "warn" : "danger"}`} />
@@ -133,7 +136,9 @@ export function Layout({ children }: { children: ReactNode }) {
             <span className="pill">
               进行中 Runs <strong>{activeRuns}</strong>
             </span>
-            <span className="pill dim">更新 {formatRelative(lastUpdatedAt)}</span>
+            <span className="pill dim">
+              更新 <RelativeTime ts={lastUpdatedAt} />
+            </span>
           </div>
           <div className="topbar-actions">
             <button className="btn" onClick={() => setSettingsOpen(true)}>

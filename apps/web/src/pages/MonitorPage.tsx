@@ -1,8 +1,10 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Activity, Bell, Radio, Send, Timer, X } from "lucide-react";
 import { api, ApiError } from "../api";
+import { RelativeTime } from "../components/LiveTime";
 import { useHub } from "../context";
-import { formatDateTime, formatRelative, statusLabel, toMillis } from "../format";
+import { formatDateTime, statusLabel, toMillis } from "../format";
+import { useLiveLabel } from "../hooks/useLiveLabel";
 import { isActiveRunStatus, type PostEventBody, type RunRecord } from "../types";
 import { Empty, Field, Modal, StatusChip } from "../components/ui";
 
@@ -14,7 +16,8 @@ export function MonitorPage() {
   const rules = state?.rules ?? [];
   const [ruleFilter, setRuleFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
-  const [selected, setSelected] = useState<RunRecord | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = selectedId ? (runs.find((run) => run.id === selectedId) ?? null) : null;
   const [eventOpen, setEventOpen] = useState(false);
   const [cancelling, setCancelling] = useState<string | null>(null);
 
@@ -109,10 +112,9 @@ export function MonitorPage() {
                 </thead>
                 <tbody>
                   {filtered.map((run) => {
-                    const duration = runDuration(run);
                     const usage = usageLabel(run.usage);
                     return (
-                      <tr key={run.id} className="clickable" onClick={() => setSelected(run)}>
+                      <tr key={run.id} className="clickable" onClick={() => setSelectedId(run.id)}>
                         <td className="mono truncate" title={run.id}>
                           {run.id}
                         </td>
@@ -123,11 +125,13 @@ export function MonitorPage() {
                         <td className="muted">{run.lane || "—"}</td>
                         <td>
                           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                            {duration ? <span className="duration-pill">{duration}</span> : <span className="dim">—</span>}
+                            <RunDurationView run={run} />
                             {usage ? <span className="usage-pill">{usage}</span> : null}
                           </div>
                         </td>
-                        <td className="muted">{formatRelative(run.updatedAt ?? run.startedAt ?? run.createdAt)}</td>
+                        <td className="muted">
+                          <RelativeTime ts={run.updatedAt ?? run.startedAt ?? run.createdAt} />
+                        </td>
                         <td>
                           {isActiveRunStatus(run.status) ? (
                             <button
@@ -169,7 +173,14 @@ export function MonitorPage() {
                       <div className="dim" style={{ marginTop: 4 }}>
                         {typeof worker.capacity === "number" ? `容量 ${worker.capacity}` : "容量 —"}
                         {` · 占用 ${worker.running.length}`}
-                        {worker.lastSeenAt ? ` · ${formatRelative(worker.lastSeenAt)}` : ""}
+                        {worker.lastSeenAt ? (
+                          <>
+                            {" "}
+                            · <RelativeTime ts={worker.lastSeenAt} />
+                          </>
+                        ) : (
+                          ""
+                        )}
                       </div>
                       {worker.running.length > 0 ? (
                         <div className="mono dim" style={{ marginTop: 4 }}>
@@ -192,7 +203,7 @@ export function MonitorPage() {
       </div>
 
       {selected ? (
-        <Modal title={`Run ${selected.id}`} onClose={() => setSelected(null)} drawer>
+        <Modal title={`Run ${selected.id}`} onClose={() => setSelectedId(null)} drawer>
           <dl className="kv">
             <dt>规则</dt>
             <dd>{selected.ruleName || "—"}</dd>
@@ -212,7 +223,9 @@ export function MonitorPage() {
               {selected.attempt ?? "—"} / {selected.hops ?? "—"}
             </dd>
             <dt>时长</dt>
-            <dd>{runDuration(selected) || "—"}</dd>
+            <dd>
+              <RunDurationView run={selected} plain />
+            </dd>
             <dt>事件</dt>
             <dd className="mono">{selected.eventIds && selected.eventIds.length > 0 ? selected.eventIds.join(", ") : "—"}</dd>
             <dt>创建</dt>
@@ -291,12 +304,30 @@ function formatDurationMs(ms: number): string {
   return `${seconds}s`;
 }
 
-function runDuration(run: RunRecord): string | null {
+function runDuration(run: RunRecord, now: number): string | null {
   const start = toMillis(run.startedAt ?? run.claimedAt ?? run.createdAt);
   if (start === null) return null;
-  const end = toMillis(run.finishedAt) ?? (isActiveRunStatus(run.status) ? Date.now() : toMillis(run.updatedAt));
+  const end = toMillis(run.finishedAt) ?? (isActiveRunStatus(run.status) ? now : toMillis(run.updatedAt));
   if (end === null) return null;
-  return formatDurationMs(end - start);
+  const text = formatDurationMs(end - start);
+  return text === "—" ? null : text;
+}
+
+function isLiveRunDuration(run: RunRecord): boolean {
+  if (!isActiveRunStatus(run.status) || toMillis(run.finishedAt) !== null) return false;
+  return toMillis(run.startedAt ?? run.claimedAt ?? run.createdAt) !== null;
+}
+
+function RunDurationView({ run, plain = false }: { run: RunRecord; plain?: boolean }) {
+  const live = isLiveRunDuration(run);
+  const text = useLiveLabel(
+    (now) => runDuration(run, now) ?? "—",
+    [run.status, run.startedAt, run.claimedAt, run.createdAt, run.finishedAt, run.updatedAt],
+    live,
+  );
+  if (plain) return <>{text}</>;
+  if (text === "—") return <span className="dim">—</span>;
+  return <span className="duration-pill">{text}</span>;
 }
 
 function usageLabel(usage?: Record<string, number>): string | null {
