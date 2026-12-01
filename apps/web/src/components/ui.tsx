@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { useHub, type ToastItem } from "../context";
 
@@ -45,14 +46,18 @@ export function Toggle({
   label,
   disabled,
   ariaLabel,
+  help,
+  helpLabel,
 }: {
   checked: boolean;
   onChange: (next: boolean) => void;
   label?: string;
   disabled?: boolean;
   ariaLabel?: string;
+  help?: ReactNode;
+  helpLabel?: string;
 }) {
-  return (
+  const control = (
     <label className={`toggle${checked ? " on" : ""}${disabled ? " disabled" : ""}`}>
       <input
         type="checkbox"
@@ -68,6 +73,13 @@ export function Toggle({
       </span>
       {label ? <span className="toggle-label">{label}</span> : null}
     </label>
+  );
+  if (!help) return control;
+  return (
+    <span className="toggle-with-help">
+      {control}
+      <HelpTip label={helpLabel ?? ariaLabel ?? label ?? "这项设置"}>{help}</HelpTip>
+    </span>
   );
 }
 
@@ -173,19 +185,126 @@ export function Empty({ children }: { children: ReactNode }) {
 export function Field({
   label,
   hint,
+  help,
+  helpWide,
   children,
   className,
 }: {
   label: string;
   hint?: string;
+  help?: ReactNode;
+  helpWide?: boolean;
   children: ReactNode;
   className?: string;
 }) {
   return (
     <div className={`field ${className ?? ""}`.trim()}>
-      <label>{label}</label>
+      <div className="field-label">
+        <label>{label}</label>
+        {help ? (
+          <HelpTip label={label} wide={helpWide}>
+            {help}
+          </HelpTip>
+        ) : null}
+      </div>
       {children}
       {hint ? <div className="hint">{hint}</div> : null}
     </div>
+  );
+}
+
+export function HelpTip({ label, children, wide }: { label: string; children: ReactNode; wide?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+  const panelId = useId();
+  const title = `${label}的说明`;
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const pop = popRef.current;
+    const button = buttonRef.current;
+    if (!pop || !button) return;
+    const place = () => {
+      const rect = button.getBoundingClientRect();
+      const margin = 8;
+      const width = pop.offsetWidth;
+      const height = pop.offsetHeight;
+      let top = rect.bottom + 8;
+      let left = rect.left;
+      if (left + width > window.innerWidth - margin) {
+        left = Math.max(margin, window.innerWidth - margin - width);
+      }
+      if (top + height > window.innerHeight - margin) {
+        const above = rect.top - height - 8;
+        top = above >= margin ? above : Math.max(margin, window.innerHeight - margin - height);
+      }
+      pop.style.top = `${top}px`;
+      pop.style.left = `${left}px`;
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [open, wide]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setOpen(false);
+        buttonRef.current?.focus();
+        return;
+      }
+      if (event.key === "Tab") setOpen(false);
+    };
+    const onPointer = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (buttonRef.current?.contains(target) || popRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("pointerdown", onPointer, true);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", onPointer, true);
+    };
+  }, [open]);
+
+  return (
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        className="help-btn"
+        aria-expanded={open}
+        aria-controls={panelId}
+        aria-haspopup="dialog"
+        aria-label={title}
+        onClick={() => setOpen((value) => !value)}
+      >
+        ?
+      </button>
+      {open
+        ? createPortal(
+            <div
+              ref={popRef}
+              id={panelId}
+              className={`help-popover${wide ? " wide" : ""}`}
+              role="dialog"
+              aria-modal="false"
+              aria-label={title}
+            >
+              {children}
+            </div>,
+            document.body,
+          )
+        : null}
+    </>
   );
 }

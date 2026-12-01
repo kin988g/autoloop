@@ -5,6 +5,7 @@ import { useConfigDraft } from "../hooks/useConfigDraft";
 import { presetLabel } from "../format";
 import { WEBHOOK_PRESETS, type SecretKey } from "../types";
 import { Field, SaveBar, Toggle } from "../components/ui";
+import { channelHelp } from "../fieldHelp";
 
 export function ChannelsPage() {
   const { draft, dirty, setDraft, reset, save } = useConfigDraft();
@@ -69,6 +70,7 @@ export function ChannelsPage() {
               }
               ariaLabel="启用 web"
               label="启用 web"
+              help={channelHelp.web}
             />
           </div>
 
@@ -92,6 +94,7 @@ export function ChannelsPage() {
               }
               ariaLabel="启用 desktop"
               label="启用 desktop"
+              help={channelHelp.desktop}
             />
           </div>
         </div>
@@ -101,7 +104,7 @@ export function ChannelsPage() {
         <ChannelHead
           tone="feishu"
           title="飞书 feishu"
-          subtitle="通过飞书机器人 Webhook 或应用凭证推送卡片"
+          subtitle="通过飞书机器人 Webhook 推送卡片"
           icon={<Cloud size={16} strokeWidth={1.75} />}
           enabled={feishu.enabled}
           onToggle={(enabled) =>
@@ -111,9 +114,10 @@ export function ChannelsPage() {
             }))
           }
           label="启用飞书通道"
+          help={channelHelp.feishuEnabled}
         />
         <div className="form-grid">
-          <Field label="webhookUrlSecret（密钥名）">
+          <Field label="webhookUrlSecret（密钥名）" help={channelHelp.feishuWebhook}>
             <SecretNameInput
               value={feishu.webhookUrlSecret ?? ""}
               secrets={secretNames}
@@ -125,7 +129,7 @@ export function ChannelsPage() {
               }
             />
           </Field>
-          <Field label="appId（可选）">
+          <Field label="appId（可选）" help={channelHelp.feishuAppId}>
             <input
               value={feishu.appId ?? ""}
               onChange={(event) =>
@@ -136,7 +140,7 @@ export function ChannelsPage() {
               }
             />
           </Field>
-          <Field label="appSecretKey（密钥名）" className="span-2">
+          <Field label="appSecretKey（密钥名）" className="span-2" help={channelHelp.feishuAppSecret}>
             <SecretNameInput
               value={feishu.appSecretKey ?? ""}
               secrets={secretNames}
@@ -165,9 +169,10 @@ export function ChannelsPage() {
             }))
           }
           label="启用 webhook"
+          help={channelHelp.webhookEnabled}
         />
         <div className="form-grid">
-          <Field label="preset">
+          <Field label="preset" help={channelHelp.webhookPreset}>
             <select
               value={webhook.preset ?? "custom"}
               onChange={(event) =>
@@ -187,7 +192,7 @@ export function ChannelsPage() {
               ))}
             </select>
           </Field>
-          <Field label="urlSecret（密钥名）">
+          <Field label="urlSecret（密钥名）" help={channelHelp.webhookUrl}>
             <SecretNameInput
               value={webhook.urlSecret ?? ""}
               secrets={secretNames}
@@ -219,8 +224,9 @@ export function ChannelsPage() {
                 }))
               }
               label="启用 GitHub"
+              help={channelHelp.githubEnabled}
             />
-            <Field label="webhookSecretKey（密钥名）">
+            <Field label="webhookSecretKey（密钥名）" help={channelHelp.githubSecret}>
               <SecretNameInput
                 value={github.webhookSecretKey ?? ""}
                 secrets={secretNames}
@@ -247,8 +253,9 @@ export function ChannelsPage() {
                 }))
               }
               label="启用 GitLab"
+              help={channelHelp.gitlabEnabled}
             />
-            <Field label="webhookSecretKey（密钥名）">
+            <Field label="webhookSecretKey（密钥名）" help={channelHelp.gitlabSecret}>
               <SecretNameInput
                 value={gitlab.webhookSecretKey ?? ""}
                 secrets={secretNames}
@@ -277,6 +284,7 @@ function ChannelHead({
   enabled,
   onToggle,
   label,
+  help,
 }: {
   tone: string;
   title: string;
@@ -285,6 +293,7 @@ function ChannelHead({
   enabled: boolean;
   onToggle: (enabled: boolean) => void;
   label: string;
+  help?: ReactNode;
 }) {
   return (
     <div className="channel-row-head">
@@ -295,7 +304,7 @@ function ChannelHead({
           <p>{subtitle}</p>
         </div>
       </div>
-      <Toggle checked={enabled} onChange={onToggle} label={label} />
+      <Toggle checked={enabled} onChange={onToggle} label={label} help={help} helpLabel={label} />
     </div>
   );
 }
