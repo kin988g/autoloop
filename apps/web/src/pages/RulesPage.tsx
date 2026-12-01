@@ -13,7 +13,8 @@ import {
   type Rule,
   type TriggerType,
 } from "../types";
-import { Empty, Field, SaveBar, StatusChip, Toggle } from "../components/ui";
+import { Empty, Field, HelpTip, SaveBar, StatusChip, Toggle } from "../components/ui";
+import { ruleChannelHelp, ruleHelp, triggerOverview } from "../fieldHelp";
 
 export function RulesPage() {
   const { rules: serverRules, toast, refresh, applyStateRules } = useHub();
@@ -221,7 +222,7 @@ export function RulesPage() {
 
       {jsonMode ? (
         <section className="panel">
-          <Field label="rules.json" hint="保存前会在客户端校验。">
+          <Field label="rules.json" hint="保存前会在客户端校验。" help={ruleHelp.json}>
             <textarea className="json-view" value={jsonText} onChange={(event) => setJsonText(event.target.value)} />
           </Field>
           {jsonError ? <div className="banner">{jsonError}</div> : null}
@@ -351,16 +352,16 @@ function RuleForm({
       <div className="editor-section">
         <div className="section-title">基础信息</div>
         <div className="form-grid">
-          <Field label="名称 name" hint={nameClash ? "名称与其他规则冲突" : "保存后将作为 API 路径标识"}>
+          <Field label="名称 name" hint={nameClash ? "名称与其他规则冲突" : "保存后将作为 API 路径标识"} help={ruleHelp.name}>
             <input value={rule.name} onChange={(event) => onRename(event.target.value)} />
           </Field>
-          <Field label="车道字段 laneKey（可选）">
+          <Field label="车道字段 laneKey（可选）" help={ruleHelp.laneKey}>
             <input
               value={rule.laneKey ?? ""}
               onChange={(event) => onChange((current) => ({ ...current, laneKey: event.target.value || undefined }))}
             />
           </Field>
-          <Field label="描述 description" className="span-2">
+          <Field label="描述 description" className="span-2" help={ruleHelp.description}>
             <textarea
               style={{ minHeight: 64 }}
               value={rule.description ?? ""}
@@ -373,27 +374,31 @@ function RuleForm({
             checked={rule.enabled}
             onChange={(enabled) => onChange((current) => ({ ...current, enabled }))}
             label="启用 enabled"
+            help={ruleHelp.enabled}
           />
           <Toggle
             checked={Boolean(rule.paused)}
             onChange={(paused) => onChange((current) => ({ ...current, paused }))}
             label="暂停 paused"
+            help={ruleHelp.paused}
           />
         </div>
       </div>
 
       <div className="editor-section">
         <div className="section-title">触发器</div>
-        <div className="tabs" style={{ marginBottom: 12 }}>
-          {(["cron", "webhook", "manual", "event"] as TriggerType[]).map((type) => (
-            <button key={type} className={`tab${rule.trigger.type === type ? " active" : ""}`} onClick={() => setTrigger(type)} type="button">
-              {triggerLabel(type)}
-            </button>
-          ))}
-        </div>
+        <Field label="触发方式" help={triggerOverview(rule.trigger.type)}>
+          <div className="tabs">
+            {(["cron", "webhook", "manual", "event"] as TriggerType[]).map((type) => (
+              <button key={type} className={`tab${rule.trigger.type === type ? " active" : ""}`} onClick={() => setTrigger(type)} type="button">
+                {triggerLabel(type)}
+              </button>
+            ))}
+          </div>
+        </Field>
         {rule.trigger.type === "cron" ? (
           <div className="form-grid">
-            <Field label="cron（5 段）" className="span-2">
+            <Field label="cron（5 段）" className="span-2" help={ruleHelp.cron}>
               <input
                 className="mono"
                 value={rule.trigger.cron ?? ""}
@@ -413,7 +418,7 @@ function RuleForm({
                 </button>
               ))}
             </div>
-            <Field label="timezone">
+            <Field label="timezone" help={ruleHelp.timezone}>
               <input
                 value={rule.trigger.timezone ?? ""}
                 placeholder="Asia/Shanghai"
@@ -426,7 +431,7 @@ function RuleForm({
         ) : null}
         {rule.trigger.type === "webhook" ? (
           <div className="form-grid">
-            <Field label="source">
+            <Field label="source" help={ruleHelp.webhookSource}>
               <input
                 value={rule.trigger.source ?? ""}
                 placeholder="github / gitlab / custom"
@@ -435,7 +440,7 @@ function RuleForm({
                 }
               />
             </Field>
-            <Field label="eventType（可选）">
+            <Field label="eventType（可选）" help={ruleHelp.webhookEventType} helpWide>
               <input
                 value={rule.trigger.eventType ?? ""}
                 placeholder="issue.opened"
@@ -447,7 +452,7 @@ function RuleForm({
           </div>
         ) : null}
         {rule.trigger.type === "event" ? (
-          <Field label="eventType">
+          <Field label="eventType" help={ruleHelp.eventType}>
             <input
               value={rule.trigger.eventType ?? ""}
               placeholder="task.completed"
@@ -463,7 +468,7 @@ function RuleForm({
       <div className="editor-section">
         <div className="section-title">执行器</div>
         <div className="form-grid">
-          <Field label="adapter">
+          <Field label="adapter" help={ruleHelp.adapter}>
             <select
               value={rule.agent.adapter}
               onChange={(event) =>
@@ -480,7 +485,7 @@ function RuleForm({
               ))}
             </select>
           </Field>
-          <Field label="access">
+          <Field label="access" help={ruleHelp.access}>
             <select
               value={rule.agent.access}
               onChange={(event) =>
@@ -497,13 +502,13 @@ function RuleForm({
               ))}
             </select>
           </Field>
-          <Field label="cwd">
+          <Field label="cwd" help={ruleHelp.cwd}>
             <input
               value={rule.agent.cwd}
               onChange={(event) => onChange((current) => ({ ...current, agent: { ...current.agent, cwd: event.target.value } }))}
             />
           </Field>
-          <Field label="timeoutMinutes" hint="默认 180">
+          <Field label="timeoutMinutes" hint="默认 180" help={ruleHelp.timeout}>
             <input
               type="number"
               min={1}
@@ -519,7 +524,7 @@ function RuleForm({
               }
             />
           </Field>
-          <Field label="model（可选）" hint="Cursor 会作为 --model 传递">
+          <Field label="model（可选）" hint="Cursor 会作为 --model 传递" help={ruleHelp.model}>
             <input
               value={rule.agent.model ?? ""}
               placeholder="留空则使用 CLI 默认模型"
@@ -531,7 +536,7 @@ function RuleForm({
               }
             />
           </Field>
-          <Field label="prompt（受信任的任务指令）" className="span-2">
+          <Field label="prompt（受信任的任务指令）" className="span-2" help={ruleHelp.prompt} helpWide>
             <textarea
               className="prompt-editor mono"
               value={rule.agent.prompt}
@@ -549,7 +554,10 @@ function RuleForm({
       </div>
 
       <div className="editor-section">
-        <div className="section-title">通知通道</div>
+        <div className="section-title">
+          <span>通知通道</span>
+          <HelpTip label="通知通道">{ruleHelp.channels}</HelpTip>
+        </div>
         <div className="check-row">
           {CHANNEL_PRESETS.map((name) => (
             <Toggle
@@ -557,15 +565,25 @@ function RuleForm({
               checked={rule.channels.includes(name)}
               onChange={(checked) => toggleChannel(name, checked)}
               label={name}
+              help={ruleChannelHelp(name)}
+              helpLabel={`通道 ${name}`}
             />
           ))}
           {rule.channels
             .filter((name) => !(CHANNEL_PRESETS as readonly string[]).includes(name))
             .map((name) => (
-              <Toggle key={name} checked onChange={() => toggleChannel(name, false)} label={name} />
+              <Toggle
+                key={name}
+                checked
+                onChange={() => toggleChannel(name, false)}
+                label={name}
+                help={ruleChannelHelp(name)}
+                helpLabel={`通道 ${name}`}
+              />
             ))}
         </div>
-        <div className="cmd-row">
+        <Field label="自定义通道" help={ruleHelp.customChannel}>
+          <div className="cmd-row">
           <input
             value={customChannel}
             placeholder="自定义通道标签"
@@ -594,7 +612,8 @@ function RuleForm({
           >
             添加
           </button>
-        </div>
+          </div>
+        </Field>
       </div>
     </>
   );
@@ -604,7 +623,10 @@ function CommandEditor({ command, onChange }: { command: string[]; onChange: (co
   const list = command.length === 0 ? [""] : command;
   return (
     <>
-      <div className="section-title">command 参数列表</div>
+      <div className="section-title">
+        <span>command 参数列表</span>
+        <HelpTip label="command 参数列表">{ruleHelp.command}</HelpTip>
+      </div>
       <p className="hint muted">适配器为 command 时使用。可在参数中加入 {"{prompt}"} 占位符，运行时会被替换为规则 prompt。</p>
       {list.map((item, index) => (
         <div className="cmd-row" key={index}>

@@ -3,6 +3,7 @@ import { api, ApiError, DEFAULT_BASE_URL } from "../api";
 import { useHub } from "../context";
 import { formatUptime } from "../format";
 import { Modal, Field } from "./ui";
+import { hubConnectionHelp } from "../fieldHelp";
 
 export function HubSettings() {
   const { settingsOpen, setSettingsOpen, baseUrl, token, setConnection, health, toast } = useHub();
@@ -35,6 +36,7 @@ export function HubSettings() {
       <Field
         label="Hub Base URL"
         hint="留空表示同源请求。开发环境下将通过 Vite 代理转发到 http://127.0.0.1:3350；也可以填写完整地址，例如 http://127.0.0.1:3350。"
+        help={hubConnectionHelp.baseUrl}
       >
         <input
           type="text"
@@ -43,7 +45,11 @@ export function HubSettings() {
           onChange={(event) => setDraftUrl(event.target.value)}
         />
       </Field>
-      <Field label="Bearer Token（可选）" hint="填写后，实时订阅将改用带 Authorization 头的 fetch 流，而不使用 EventSource。">
+      <Field
+        label="Bearer Token（可选）"
+        hint="填写后，实时订阅将改用带 Authorization 头的 fetch 流，而不使用 EventSource。"
+        help={hubConnectionHelp.token}
+      >
         <input
           type="password"
           autoComplete="off"
