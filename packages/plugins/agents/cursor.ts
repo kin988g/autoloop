@@ -79,10 +79,19 @@ function parseCursorDocuments(documents: unknown[]): AgentParsedOutput | undefin
   return { finalText: finalText ?? "", ...(sessionId ? { sessionId } : {}), ...(usage ? { usage } : {}) };
 }
 
+/**
+ * Map AutoLoop access onto Cursor Agent CLI flags.
+ *
+ * The CLI has no acceptEdits mode. `--mode` is only `plan` or `ask`, and both are read-only.
+ * `-p` advertises write and shell tools, but print mode cannot prompt: without `--force` every
+ * approval is denied, so the agent cannot read, write, or run commands. `--force` is Run
+ * Everything. That path sets unrestricted approval, which the CLI implements as insecure_none
+ * and does not further restrict with `--sandbox`. acceptEdits and bypassPermissions therefore
+ * both pass `--force`; that is the most permissive mode this CLI can express.
+ */
 function accessArgs(access: AccessMode): string[] {
   if (access === "plan") return ["--mode", "plan"];
-  if (access === "bypassPermissions") return ["--force"];
-  return [];
+  return ["--force"];
 }
 
 export function createCursorAdapter(config?: CursorBinResolveOptions): AgentAdapter {
