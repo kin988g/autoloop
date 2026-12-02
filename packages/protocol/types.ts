@@ -154,6 +154,8 @@ export interface RunRecord {
   error?: string;
   usage?: Record<string, number>;
   receipt?: Receipt;
+  /** Agent output stored with the result, so the console can show it after the run finishes. */
+  finalText?: string;
   context?: Job["context"];
   createdAt: number;
   updatedAt: number;
@@ -229,6 +231,7 @@ export type Fact =
       receipt?: Receipt;
       error?: string;
       usage?: Record<string, number>;
+      finalText?: string;
     }
   | { type: "run.cancelled"; at: number; runId: string }
   | { type: "card.created"; at: number; card: Card }

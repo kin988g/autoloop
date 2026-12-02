@@ -244,6 +244,67 @@ describe("decide / evolve", () => {
     assert.deepEqual(evolve(emptyView([triage]), store.log), snapshot);
   });
 
+  it("stores agent text on the run and still opens a notice card", () => {
+    const store = new MemoryStore([triage]);
+    store.commit(
+      { type: "event", event: { type: "issue.opened", source: "github", payload: { issue: "9" } } },
+      NOW,
+    );
+    const runId = store.view.runs[0].id;
+    store.commit({ type: "claim", worker: "w", capacity: 1, running: [] }, NOW + 1);
+    const finalText = "这是一份中文提案。\n\n详情见通知。";
+    store.commit(
+      {
+        type: "result",
+        runId,
+        outcome: "done",
+        finalText,
+        receipt: { notice: { title: "提案", body: "请审阅" } },
+      },
+      NOW + 2,
+    );
+    assert.equal(store.view.runs[0].status, "done");
+    assert.equal(store.view.runs[0].finalText, finalText);
+    assert.equal(store.view.cards.length, 1);
+    assert.equal(store.view.cards[0].kind, "notice");
+    assert.equal(store.view.cards[0].title, "提案");
+    assert.equal(store.view.cards[0].body, "请审阅");
+    store.commit(
+      {
+        type: "result",
+        runId,
+        outcome: "done",
+        finalText,
+        receipt: { notice: { title: "提案", body: "请审阅" } },
+      },
+      NOW + 3,
+    );
+    assert.equal(store.view.cards.length, 1);
+    assert.equal(evolve(emptyView([triage]), store.log).runs[0].finalText, finalText);
+  });
+
+  it("keeps prose without a card, and still records an error on failure", () => {
+    const store = new MemoryStore([triage]);
+    store.commit({ type: "manual", ruleName: "triage" }, NOW);
+    const proseId = store.view.runs[0].id;
+    store.commit({ type: "claim", worker: "w", capacity: 1, running: [] }, NOW + 1);
+    store.commit({ type: "result", runId: proseId, outcome: "done", finalText: "只有正文" }, NOW + 2);
+    assert.equal(store.view.runs[0].finalText, "只有正文");
+    assert.equal(store.view.cards.length, 0);
+
+    store.commit({ type: "manual", ruleName: "triage" }, NOW + 3);
+    const failedId = store.view.runs[1].id;
+    store.commit({ type: "claim", worker: "w", capacity: 1, running: [] }, NOW + 4);
+    store.commit(
+      { type: "result", runId: failedId, outcome: "failed", error: "boom", finalText: "中断前的草稿" },
+      NOW + 5,
+    );
+    const failed = store.view.runs.find((run) => run.id === failedId);
+    assert.equal(failed?.error, "boom");
+    assert.equal(failed?.finalText, "中断前的草稿");
+    assert.equal(store.view.cards.length, 0);
+  });
+
   it("throws when answering a missing card", () => {
     const store = new MemoryStore([triage]);
     assert.throws(() => store.commit({ type: "answer", cardId: "missing", choice: "x" }, NOW), DecisionError);

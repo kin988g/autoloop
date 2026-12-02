@@ -1,4 +1,5 @@
 import { numericFields } from "./claude.ts";
+import { parseCodexStdout } from "./codex.ts";
 import type { AgentAdapter, AgentParsedOutput, Job } from "./types.ts";
 
 const PLACEHOLDER = /\{(prompt|contextPath|runId|lane|sessionId)\}/g;
@@ -61,7 +62,13 @@ export function createCommandAdapter(): AgentAdapter {
       };
     },
     parseOutput(stdout: string, _stderr: string): AgentParsedOutput {
-      return parseCommandJson(stdout) ?? { finalText: stdout.trim() };
+      const direct = parseCommandJson(stdout);
+      if (direct) return direct;
+      // Rules often shell out to `codex exec --json`. The agent message (and any
+      // receipt fence) lives inside item.completed, not in the raw JSONL.
+      const codex = parseCodexStdout(stdout);
+      if (codex?.finalText.trim()) return codex;
+      return { finalText: stdout.trim() };
     },
   };
 }

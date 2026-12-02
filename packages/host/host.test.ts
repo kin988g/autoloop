@@ -274,6 +274,70 @@ describe("host HTTP API", () => {
     if (work.job) await client.cancel(work.job.runId);
   });
 
+  it("persists finalText with the run and still creates a notice card", async () => {
+    const { client, dataDir, server } = await boot({ rules: [rule] });
+    await client.postEvent({ type: "issue.opened", source: "github", payload: { issue: "51" } });
+    const { job } = await client.getWork({ worker: "alpha", capacity: 1 });
+    assert.ok(job);
+    const proposal = "这是一份中文提案，运行结束后仍然要能看到。";
+    const receipt = { notice: { title: "润色提案", body: "提案已写好，请在卡片里查看。" } };
+    const posted = await client.result(job.runId, {
+      outcome: "done",
+      sessionId: "sess-proposal",
+      finalText: proposal,
+      receipt,
+      runToken: job.runToken,
+    });
+    assert.equal(posted.ok, true);
+    assert.ok(posted.cardId);
+    assert.deepEqual(await client.result(job.runId, {
+      outcome: "done",
+      sessionId: "sess-proposal",
+      finalText: proposal,
+      receipt,
+      runToken: job.runToken,
+    }), posted);
+    await assert.rejects(
+      client.result(job.runId, {
+        outcome: "done",
+        sessionId: "sess-proposal",
+        finalText: "另一份正文",
+        receipt,
+        runToken: job.runToken,
+      }),
+      (error: unknown) => error instanceof HubError && error.status === 409,
+    );
+
+    const listed = await client.listRuns({ rule: "triage" });
+    const listedRun = listed.runs.find((item) => {
+      const run = item as { id?: string; finalText?: string };
+      return run.id === job.runId;
+    }) as { finalText?: string; outcome?: string };
+    assert.equal(listedRun.outcome, "done");
+    assert.equal(listedRun.finalText, proposal);
+    const state = await client.state();
+    const stateRun = state.runs.find((item) => (item as { id?: string }).id === job.runId) as { finalText?: string };
+    assert.equal(stateRun.finalText, proposal);
+    const cards = await client.listCards({ status: "open" });
+    assert.equal(cards.cards.some((card) => card.id === posted.cardId && card.kind === "notice" && card.body === receipt.notice.body), true);
+
+    const db = new DatabaseSync(join(dataDir, "hub.db"));
+    const row = db.prepare("SELECT final_text, receipt FROM runs WHERE id = ?").get(job.runId) as {
+      final_text: string;
+      receipt: string;
+    };
+    assert.equal(row.final_text, proposal);
+    assert.equal(JSON.parse(row.receipt).notice.title, "润色提案");
+    db.close();
+
+    await server.close();
+    const again = new Runtime({ dataDir });
+    const restored = again.view.runs.find((run) => run.id === job.runId);
+    assert.equal(restored?.finalText, proposal);
+    assert.equal(again.view.cards.find((card) => card.id === posted.cardId)?.body, receipt.notice.body);
+    again.close();
+  });
+
   it("enforces bearer auth when AUTOLOOP_REQUIRE_AUTH=1", async () => {
     const previous = process.env.AUTOLOOP_REQUIRE_AUTH;
     const previousKey = process.env.AUTOLOOP_AUTH_KEY;

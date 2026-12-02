@@ -116,20 +116,54 @@ export function validateReceipt(value: unknown): { receipt?: Receipt; error?: st
   return { receipt };
 }
 
-/** Last schema-valid ```agent-autoloop block, if any. Malformed JSON is ignored. */
+function carriesCard(receipt: Receipt): boolean {
+  return (
+    receipt.ask !== undefined ||
+    receipt.notice !== undefined ||
+    receipt.resolve !== undefined ||
+    receipt.later !== undefined
+  );
+}
+
+function carriesPayload(receipt: Receipt): boolean {
+  return carriesCard(receipt) || Boolean(receipt.events && receipt.events.length > 0);
+}
+
+/**
+ * Prefer a receipt that still tells a human something.
+ * A later events-only block, including `{ "events": [] }`, must not discard an earlier ask/notice.
+ */
+export function preferReceipt(current: Receipt | undefined, next: Receipt | undefined): Receipt | undefined {
+  if (!next || !carriesPayload(next)) return current;
+  if (!current) return next;
+  if (carriesCard(current) && !carriesCard(next)) {
+    return next.events && next.events.length > 0 ? { ...current, events: next.events } : current;
+  }
+  if (carriesCard(next) && next.events === undefined && current.events && current.events.length > 0) {
+    return { ...next, events: current.events };
+  }
+  return next;
+}
+
+/**
+ * Schema-valid ```agent-autoloop blocks, preferring a notice/ask over a later empty events stub.
+ * Malformed JSON is ignored. `{}` and `{ "events": [] }` alone are not a receipt.
+ */
 export function parseReceipt(text: string): Receipt | undefined {
   const blocks = findBlocks(text);
-  for (let index = blocks.length - 1; index >= 0; index--) {
+  let selected: Receipt | undefined;
+  for (const block of blocks) {
     let parsed: unknown;
     try {
-      parsed = JSON.parse(blocks[index]!.body);
+      parsed = JSON.parse(block.body);
     } catch {
       continue;
     }
     const validated = validateReceipt(parsed);
-    if (validated.receipt) return validated.receipt;
+    if (!validated.receipt || validated.error) continue;
+    selected = preferReceipt(selected, validated.receipt);
   }
-  return undefined;
+  return selected;
 }
 
 /**

@@ -73,6 +73,18 @@ function parseCodexDocuments(documents: unknown[]): AgentParsedOutput | undefine
   return { finalText: finalText ?? "", ...(sessionId ? { sessionId } : {}), ...(usage ? { usage } : {}) };
 }
 
+/** Codex `--json` stdout (JSONL). Undefined when the stream is not a Codex event log. */
+export function parseCodexStdout(stdout: string): AgentParsedOutput | undefined {
+  const documents = parseJsonDocuments(stdout);
+  const codexStream = documents.some((document) => {
+    const record = asRecord(document);
+    const type = record?.type;
+    return type === "thread.started" || type === "item.completed" || type === "turn.completed";
+  });
+  if (!codexStream) return undefined;
+  return parseCodexDocuments(documents);
+}
+
 export function createCodexAdapter(config?: { bin?: string }): AgentAdapter {
   const bin = config?.bin || DEFAULT_BIN;
 
