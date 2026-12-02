@@ -200,6 +200,7 @@ function projectFact(next: HubView, rows: ReturnType<typeof projectionRows>, fac
         receipt: fact.receipt ?? run.receipt,
         error: fact.error,
         usage: fact.usage ?? run.usage,
+        finalText: fact.finalText ?? run.finalText,
         finishedAt: fact.at,
         updatedAt: fact.at,
       }));

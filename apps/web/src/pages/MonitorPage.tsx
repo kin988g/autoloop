@@ -5,11 +5,12 @@ import { RelativeTime } from "../components/LiveTime";
 import { useHub } from "../context";
 import { formatDateTime, statusLabel, toMillis } from "../format";
 import { useLiveLabel } from "../hooks/useLiveLabel";
-import { isActiveRunStatus, type PostEventBody, type RunRecord } from "../types";
+import { presentRunResult, runResultPreview } from "../runResult";
+import { isActiveRunStatus, type Card, type PostEventBody, type RunRecord } from "../types";
 import { Empty, Field, Modal, StatusChip } from "../components/ui";
 
 export function MonitorPage() {
-  const { state, toast, refresh } = useHub();
+  const { state, toast, refresh, setPage } = useHub();
   const stats = state?.stats;
   const runs = state?.runs ?? [];
   const workers = state?.workers ?? [];
@@ -113,10 +114,18 @@ export function MonitorPage() {
                 <tbody>
                   {filtered.map((run) => {
                     const usage = usageLabel(run.usage);
+                    const preview = runResultPreview(run);
                     return (
                       <tr key={run.id} className="clickable" onClick={() => setSelectedId(run.id)}>
-                        <td className="mono truncate" title={run.id}>
-                          {run.id}
+                        <td>
+                          <div className="mono truncate" title={run.id}>
+                            {run.id}
+                          </div>
+                          {preview ? (
+                            <div className="result-preview" title={preview}>
+                              {preview}
+                            </div>
+                          ) : null}
                         </td>
                         <td>{run.ruleName || "—"}</td>
                         <td>
@@ -204,6 +213,14 @@ export function MonitorPage() {
 
       {selected ? (
         <Modal title={`Run ${selected.id}`} onClose={() => setSelectedId(null)} drawer>
+          <RunResult
+            run={selected}
+            cards={state?.cards ?? []}
+            onOpenCards={() => {
+              setSelectedId(null);
+              setPage("cards");
+            }}
+          />
           <dl className="kv">
             <dt>规则</dt>
             <dd>{selected.ruleName || "—"}</dd>
@@ -342,6 +359,66 @@ function usageLabel(usage?: Record<string, number>): string | null {
   const entries = Object.entries(usage);
   if (entries.length === 0) return null;
   return entries.map(([key, value]) => `${key} ${value}`).join(" · ");
+}
+
+function RunResult({
+  run,
+  cards,
+  onOpenCards,
+}: {
+  run: RunRecord;
+  cards: Card[];
+  onOpenCards: () => void;
+}) {
+  const presented = presentRunResult(run);
+  const linked = cards.filter(
+    (card) => card.runId === run.id && (card.kind === "ask" || card.kind === "notice"),
+  );
+  const fallback = [presented.ask, presented.notice].filter((card): card is NonNullable<typeof card> => Boolean(card));
+  const showCards = linked.length > 0;
+  const showFallback = !showCards && fallback.length > 0;
+  const hasOutput = Boolean(presented.output);
+  return (
+    <section className="result-block">
+      <h4>结果</h4>
+      {showCards
+        ? linked.map((card) => (
+            <div className="result-card" key={card.id}>
+              <div className="result-card-kicker">
+                {card.kind === "ask" ? "提问" : "通知"} · {card.id}
+              </div>
+              {card.title ? <strong>{card.title}</strong> : null}
+              {card.body ? <p className="result-card-body">{card.body}</p> : null}
+              <div>
+                <button className="btn sm" type="button" onClick={onOpenCards}>
+                  在卡片页查看
+                </button>
+              </div>
+            </div>
+          ))
+        : null}
+      {showFallback
+        ? fallback.map((card) => (
+            <div className="result-card" key={card.kind}>
+              <div className="result-card-kicker">{card.kind === "ask" ? "提问" : "通知"}</div>
+              {card.title ? <strong>{card.title}</strong> : null}
+              {card.body ? <p className="result-card-body">{card.body}</p> : null}
+              <div>
+                <button className="btn sm" type="button" onClick={onOpenCards}>
+                  在卡片页查看
+                </button>
+              </div>
+            </div>
+          ))
+        : null}
+      {hasOutput ? <pre className="result-output">{presented.output}</pre> : null}
+      {!hasOutput && !showCards && !showFallback ? (
+        <p className="dim" style={{ margin: 0 }}>
+          这次运行没有留下可展示的正文。
+        </p>
+      ) : null}
+    </section>
+  );
 }
 
 function EventModal({ onClose }: { onClose: () => void }) {

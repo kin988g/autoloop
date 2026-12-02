@@ -105,6 +105,7 @@ export class HubClient {
       receipt?: Receipt;
       error?: string;
       usage?: Record<string, number>;
+      finalText?: string;
       runToken?: string;
     },
   ) {

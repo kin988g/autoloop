@@ -139,7 +139,9 @@ In local dev mode, if `Authorization: Bearer <key>` is omitted on loopback, `own
 - `POST /v1/in/:source` -> webhook endpoint (raw body + headers passed to source adapter)
 - `GET /v1/work?worker=<name>&capacity=<n>&running=<csv>&wait=<ms>` -> `200 { job: Job | null }`
 - `POST /v1/runs/:id/started` -> `{ ok: true }`
-- `POST /v1/runs/:id/result` -> body `{ outcome: "done"|"nothing"|"failed"|"cancelled", sessionId?, receipt?, error?, usage? }` -> `{ ok: true, cardId? }`
+- `POST /v1/runs/:id/result` -> body `{ outcome: "done"|"nothing"|"failed"|"cancelled", sessionId?, receipt?, error?, usage?, finalText? }` -> `{ ok: true, cardId? }`
+  - `finalText` is the agent output a person should read. The hub stores it on the run and returns it from `GET /v1/runs` and `GET /v1/state`.
+  - A `receipt.notice` or `receipt.ask` still creates a card. A later events-only stub (`{ "events": [] }`) does not discard an earlier notice or ask.
 - `POST /v1/runs/:id/cancel` -> `{ ok: true }`
 - `GET /v1/runs?rule=&status=&limit=` -> `{ runs: RunRecord[] }`
 - `GET /v1/cards?status=open|decided|done|closed|all` -> `{ cards: Card[] }`

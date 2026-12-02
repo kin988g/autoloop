@@ -37,6 +37,7 @@ export type DecisionInput =
       receipt?: Receipt;
       error?: string;
       usage?: Record<string, number>;
+      finalText?: string;
     }
   | { type: "cancel"; runId: string }
   | { type: "delivered"; cardId: string; channel: string; externalId?: string }
@@ -402,6 +403,7 @@ function finishRun(view: HubView, input: Extract<DecisionInput, { type: "result"
     const sameResult = run.outcome === input.outcome
       && (!input.sessionId || input.sessionId === run.sessionId)
       && input.error === run.error
+      && input.finalText === run.finalText
       && isDeepStrictEqual(input.receipt, run.receipt)
       && isDeepStrictEqual(input.usage, run.usage);
     if (sameResult) return [];
@@ -420,6 +422,7 @@ function finishRun(view: HubView, input: Extract<DecisionInput, { type: "result"
       receipt: input.receipt,
       error: input.error,
       usage: input.usage,
+      ...(input.finalText ? { finalText: input.finalText } : {}),
     },
   ];
   const alloc = allocFrom(view);

@@ -293,6 +293,21 @@ describe("command adapter", () => {
     assert.equal(spec.env?.AUTOLOOP_SESSION_ID, undefined);
   });
 
+  it("recovers the agent message from Codex JSONL instead of keeping the raw stream", () => {
+    const proposal = "这是一份中文提案，控制台应该展示它。";
+    const text = `${proposal}\n\n${fence('{"notice":{"title":"润色提案","body":"提案已写好"}}')}`;
+    const stdout = [
+      JSON.stringify({ type: "thread.started", thread_id: "thr_proposal" }),
+      JSON.stringify({ type: "item.completed", item: { type: "agent_message", text } }),
+      JSON.stringify({ type: "turn.completed", usage: { output_tokens: 20 } }),
+    ].join("\n");
+    const parsed = commandAdapter.parseOutput(stdout, "");
+    assert.equal(parsed.finalText, text);
+    assert.equal(parsed.sessionId, "thr_proposal");
+    assert.equal(parsed.finalText.includes("thread.started"), false);
+    assert.deepEqual(parseReceipt(parsed.finalText)?.notice, { title: "润色提案", body: "提案已写好" });
+  });
+
   it("returns trimmed stdout, and extracts fields from a JSON object with finalText", () => {
     assert.deepEqual(commandAdapter.parseOutput("  hello world  \n", ""), {
       finalText: "hello world",
@@ -685,6 +700,23 @@ describe("parseReceipt / extractReceipt", () => {
     assert.equal(parseReceipt(fence('{"ask":{"title":1,"body":"x"}}')), undefined);
     assert.equal(parseReceipt(fence('{"later":{"delaySeconds":"soon","reason":"x"}}')), undefined);
     assert.equal(parseReceipt("no receipt here"), undefined);
+  });
+
+  it("keeps a notice when a later block is only empty events", () => {
+    const text = [
+      fence(JSON.stringify({ notice: { title: "提案", body: "请看正文" } })),
+      fence(JSON.stringify({ events: [] })),
+    ].join("\n");
+    assert.deepEqual(parseReceipt(text), { notice: { title: "提案", body: "请看正文" } });
+    assert.equal(parseReceipt(fence(JSON.stringify({ events: [] }))), undefined);
+    const followed = [
+      fence(JSON.stringify({ notice: { title: "提案", body: "请看正文" } })),
+      fence(JSON.stringify({ events: [{ type: "demo.followup", payload: { ok: true } }] })),
+    ].join("\n");
+    assert.deepEqual(parseReceipt(followed), {
+      notice: { title: "提案", body: "请看正文" },
+      events: [{ type: "demo.followup", payload: { ok: true } }],
+    });
   });
 
   it("extractReceipt reports parse and validation errors for repair", () => {

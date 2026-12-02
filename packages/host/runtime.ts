@@ -78,7 +78,8 @@ CREATE TABLE IF NOT EXISTS runs (
   claimed_at INTEGER,
   started_at INTEGER,
   finished_at INTEGER,
-  not_before INTEGER
+  not_before INTEGER,
+  final_text TEXT
 );
 CREATE TABLE IF NOT EXISTS cards (
   id TEXT PRIMARY KEY,
@@ -143,6 +144,12 @@ function json(value: unknown): string {
   return JSON.stringify(value);
 }
 
+function ensureColumn(db: DatabaseSync, table: string, name: string, definition: string): void {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  if (columns.some((column) => column.name === name)) return;
+  db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+}
+
 export class Runtime {
   readonly dataDir: string;
   readonly memory: boolean;
@@ -172,6 +179,7 @@ export class Runtime {
     const dbPath = this.memory ? ":memory:" : join(this.dataDir, DB_FILE);
     this.db = new DatabaseSync(dbPath);
     this.db.exec(SCHEMA);
+    ensureColumn(this.db, "runs", "final_text", "TEXT");
     this.config = this.memory ? defaultAppConfig() : loadConfig(this.dataDir);
     const loaded = this.memory ? { rules: [] as Rule[] } : loadRules(this.dataDir);
     this.rulesError = loaded.error;
@@ -231,7 +239,7 @@ export class Runtime {
         event.createdAt,
       );
     }
-    const rn = this.upsert("runs", "id,rule_name,lane,status,attempt,run_token,session_id,worker,event_ids,hops,outcome,error,usage,receipt,context,created_at,updated_at,claimed_at,started_at,finished_at,not_before");
+    const rn = this.upsert("runs", "id,rule_name,lane,status,attempt,run_token,session_id,worker,event_ids,hops,outcome,error,usage,receipt,context,created_at,updated_at,claimed_at,started_at,finished_at,not_before,final_text");
     for (const run of changes?.runs.values() ?? view.runs) {
       rn.run(
         run.id,
@@ -255,6 +263,7 @@ export class Runtime {
         run.startedAt ?? null,
         run.finishedAt ?? null,
         run.notBefore ?? null,
+        run.finalText ?? null,
       );
     }
     const cd = this.upsert("cards", "id,run_id,rule_name,lane,kind,status,title,body,options,answer,created_at,updated_at");
@@ -412,6 +421,7 @@ export class Runtime {
       receipt?: import("../protocol/types.ts").Receipt;
       error?: string;
       usage?: Record<string, number>;
+      finalText?: string;
       runToken?: string;
     },
     now = this.now(),

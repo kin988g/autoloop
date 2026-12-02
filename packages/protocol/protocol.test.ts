@@ -146,6 +146,19 @@ describe("parseReceipt", () => {
     assert.equal(receipt?.notice, undefined);
   });
 
+  it("keeps an earlier notice when a later fence is only empty events", () => {
+    const text = [
+      "```agent-autoloop",
+      JSON.stringify({ notice: { title: "提案", body: "请看正文" } }),
+      "```",
+      "```agent-autoloop",
+      JSON.stringify({ events: [] }),
+      "```",
+    ].join("\n");
+    assert.deepEqual(parseReceipt(text), { notice: { title: "提案", body: "请看正文" } });
+    assert.equal(parseReceipt("```agent-autoloop\n{\"events\":[]}\n```"), undefined);
+  });
+
   it("returns undefined for missing or invalid fences", () => {
     assert.equal(parseReceipt("no fence here"), undefined);
     assert.equal(parseReceipt("```agent-autoloop\n{not json}\n```"), undefined);

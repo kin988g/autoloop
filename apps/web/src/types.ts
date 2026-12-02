@@ -119,6 +119,8 @@ export interface RunRecord {
   attempt?: number;
   hops?: number;
   error?: string;
+  /** Agent prose persisted with the result. */
+  finalText?: string;
   createdAt?: number;
   updatedAt?: number;
   startedAt?: number;
@@ -598,6 +600,7 @@ export function parseRun(raw: unknown): RunRecord | null {
     attempt: asOptionalNumber(raw.attempt),
     hops: asOptionalNumber(raw.hops),
     error: asOptionalString(raw.error) || asOptionalString(raw.message),
+    finalText: asOptionalString(raw.finalText),
     createdAt: asOptionalNumber(raw.createdAt),
     updatedAt: asOptionalNumber(raw.updatedAt),
     startedAt: asOptionalNumber(raw.startedAt),

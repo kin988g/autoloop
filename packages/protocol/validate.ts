@@ -307,17 +307,46 @@ export function validateReceipt(data: unknown): Validation<Receipt> {
 
 const FENCE = /```agent-autoloop[^\n]*\n([\s\S]*?)```/g;
 
+function carriesCard(receipt: Receipt): boolean {
+  return (
+    receipt.ask !== undefined ||
+    receipt.notice !== undefined ||
+    receipt.resolve !== undefined ||
+    receipt.later !== undefined
+  );
+}
+
+function carriesPayload(receipt: Receipt): boolean {
+  return carriesCard(receipt) || Boolean(receipt.events && receipt.events.length > 0);
+}
+
+function preferReceipt(current: Receipt | undefined, next: Receipt): Receipt | undefined {
+  if (!carriesPayload(next)) return current;
+  if (!current) return next;
+  if (carriesCard(current) && !carriesCard(next)) {
+    return next.events && next.events.length > 0 ? { ...current, events: next.events } : current;
+  }
+  if (carriesCard(next) && next.events === undefined && current.events && current.events.length > 0) {
+    return { ...next, events: current.events };
+  }
+  return next;
+}
+
 export function parseReceipt(text: string): Receipt | undefined {
   if (typeof text !== "string" || !text.includes("agent-autoloop")) return undefined;
-  let last: string | undefined;
+  let selected: Receipt | undefined;
   const re = new RegExp(FENCE.source, "g");
-  for (const match of text.matchAll(re)) last = match[1];
-  if (last === undefined) return undefined;
-  try {
-    const parsed = JSON.parse(last);
-    const result = validateReceipt(parsed);
-    return result.ok ? result.value : undefined;
-  } catch {
-    return undefined;
+  for (const match of text.matchAll(re)) {
+    const body = match[1];
+    if (body === undefined) continue;
+    try {
+      const parsed = JSON.parse(body);
+      const result = validateReceipt(parsed);
+      if (!result.ok) continue;
+      selected = preferReceipt(selected, result.value);
+    } catch {
+      continue;
+    }
   }
+  return selected;
 }

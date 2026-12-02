@@ -177,6 +177,20 @@ function parseJson(text: string): unknown {
   return JSON.parse(text);
 }
 
+const MAX_FINAL_TEXT = 100_000;
+const FINAL_TEXT_MARK = "\n…(已截断)";
+
+function clipFinalText(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.length <= MAX_FINAL_TEXT) return trimmed;
+  const budget = MAX_FINAL_TEXT - FINAL_TEXT_MARK.length;
+  let cut = trimmed.slice(0, Math.max(0, budget));
+  if (/[\ud800-\udbff]$/.test(cut)) cut = cut.slice(0, -1);
+  return `${cut}${FINAL_TEXT_MARK}`;
+}
+
 function queryOf(url: URL): URLSearchParams {
   return url.searchParams;
 }
@@ -465,6 +479,7 @@ export class HubServer {
         receipt: receipt as import("../protocol/types.ts").Receipt | undefined,
         error: typeof body.error === "string" ? body.error : undefined,
         usage: body.usage && typeof body.usage === "object" ? (body.usage as Record<string, number>) : undefined,
+        finalText: clipFinalText(body.finalText),
         runToken: typeof body.runToken === "string" ? body.runToken : undefined,
       });
       send(res, 200, { ok: true, cardId: result.cardId });

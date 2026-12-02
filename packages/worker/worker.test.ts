@@ -10,7 +10,7 @@ import { parseArgs } from "./run.ts";
 import { buildAgentPrompt, writeContextFile } from "./prompt.ts";
 import { executeJob, quoteWindowsCmdArg, resolveWindowsSpawn } from "./runner.ts";
 import { createWorker } from "./worker.ts";
-import type { RunResultPayload } from "./contract.ts";
+import { runWithReceiptRepair, type RunResultPayload } from "./contract.ts";
 
 const SECRET_PAYLOAD = "UNTRUSTED_PAYLOAD_DO_NOT_COPY_INTO_PROMPT_9f3c";
 const ANSWER_TEXT = "UNTRUSTED_ANSWER_TEXT_SHOULD_STAY_IN_CONTEXT_7a1e";
@@ -332,6 +332,33 @@ describe("executeJob with the command adapter", () => {
     assert.deepEqual(result.usage, { input_tokens: 1, output_tokens: 2 });
   });
 
+  it("reads a Codex JSONL stream from the command adapter and keeps the notice", async () => {
+    const proposal = "控制台应展示这份中文提案，而不是只显示完成。";
+    const text = `${proposal}\n\n${receiptText({ notice: { title: "润色提案", body: "提案已写好" } })}`;
+    const script = await writeScript(
+      workDir,
+      "codex-jsonl.js",
+      `
+      const text = ${JSON.stringify(text)};
+      const lines = [
+        { type: "thread.started", thread_id: "thr_proposal" },
+        { type: "item.completed", item: { type: "agent_message", text } },
+        { type: "turn.completed", usage: { output_tokens: 20 } },
+      ];
+      process.stdout.write(lines.map((line) => JSON.stringify(line)).join("\\n"));
+      `,
+    );
+    const result = await executeJob(
+      makeJob({ runId: "run-codex-jsonl" }, { cwd: workDir, command: [process.execPath, script] }),
+      { stateDir: path.join(workDir, "state-codex-jsonl") },
+    );
+    assert.equal(result.outcome, "done");
+    assert.match(result.finalText ?? "", /中文提案/);
+    assert.equal(result.finalText?.includes("thread.started"), false);
+    assert.deepEqual(result.receipt?.notice, { title: "润色提案", body: "提案已写好" });
+    assert.equal(result.sessionId, "thr_proposal");
+  });
+
   it("returns nothing for empty output", async () => {
     const script = await writeScript(workDir, "empty.js", "process.exit(0);\n");
     const result = await executeJob(
@@ -470,6 +497,78 @@ describe("executeJob with the command adapter", () => {
     assert.equal(result.sessionId, "sess-repair-fail");
     assert.match(result.error ?? "", /repair/i);
     assert.equal((await readFile(stamp, "utf8")).trim(), "3");
+  });
+});
+
+describe("runWithReceiptRepair", () => {
+  it("does not let a later empty events receipt replace a notice or the proposal", async () => {
+    const proposal = "这是一份给控制台看的中文提案，里面有具体修改建议。";
+    let calls = 0;
+    const result = await runWithReceiptRepair(makeJob(), "prompt", async () => {
+      calls += 1;
+      return {
+        finalText: [
+          proposal,
+          receiptText({ notice: { title: "润色提案", body: "请查看提案正文" } }),
+          receiptText('{"events":['),
+        ].join("\n\n"),
+        exitCode: 0,
+      };
+    });
+    assert.equal(calls, 1);
+    assert.equal(result.outcome, "done");
+    assert.deepEqual(result.receipt?.notice, { title: "润色提案", body: "请查看提案正文" });
+    assert.match(result.finalText ?? "", /中文提案/);
+  });
+
+  it("keeps a notice when the last fence is a valid empty events receipt", async () => {
+    const proposal = "提案在前，空事件在后。";
+    const result = await runWithReceiptRepair(makeJob(), "prompt", async () => ({
+      finalText: [
+        proposal,
+        receiptText({ notice: { title: "润色提案", body: "请查看提案正文" } }),
+        receiptText({ events: [] }),
+      ].join("\n\n"),
+      exitCode: 0,
+    }));
+    assert.equal(result.outcome, "done");
+    assert.deepEqual(result.receipt, { notice: { title: "润色提案", body: "请查看提案正文" } });
+    assert.match(result.finalText ?? "", /提案在前/);
+  });
+
+  it("keeps the proposal when a repair answers with {events:[]}", async () => {
+    const proposal = "提案正文仍然应该出现在运行详情里。";
+    let calls = 0;
+    const result = await runWithReceiptRepair(makeJob(), "prompt", async () => {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          finalText: `${proposal}\n\n${receiptText("{not-json")}`,
+          exitCode: 0,
+          sessionId: "sess-empty-repair",
+        };
+      }
+      return {
+        finalText: receiptText({ events: [] }),
+        exitCode: 0,
+        sessionId: "sess-empty-repair",
+      };
+    });
+    assert.equal(calls, 2);
+    assert.equal(result.outcome, "done");
+    assert.equal(result.receipt, undefined);
+    assert.match(result.finalText ?? "", /提案正文仍然应该出现/);
+    assert.equal(result.sessionId, "sess-empty-repair");
+  });
+
+  it("stores prose when the agent finishes without a receipt", async () => {
+    const result = await runWithReceiptRepair(makeJob(), "prompt", async () => ({
+      finalText: "只写了结论，没有回执。",
+      exitCode: 0,
+    }));
+    assert.equal(result.outcome, "done");
+    assert.equal(result.receipt, undefined);
+    assert.equal(result.finalText, "只写了结论，没有回执。");
   });
 });
 
