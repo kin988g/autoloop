@@ -336,7 +336,7 @@ describe("cursor adapter", () => {
   it("builds a non-interactive JSON command and env", () => {
     const spec = adapter.buildCommand(job({}, { adapter: "cursor", access: "acceptEdits" }), prompt, contextPath);
     assert.equal(spec.bin, "agent");
-    assert.deepEqual(spec.args, ["-p", "--output-format", "json", "--trust", prompt]);
+    assert.deepEqual(spec.args, ["-p", "--output-format", "json", "--trust", "--force", prompt]);
     assert.deepEqual(spec.env, {
       AUTOLOOP_CONTEXT_PATH: contextPath,
       AUTOLOOP_RUN_ID: "run-1",
@@ -345,11 +345,12 @@ describe("cursor adapter", () => {
     });
   });
 
-  it("maps plan and bypassPermissions access, leaving acceptEdits as print mode", () => {
+  it("keeps plan read-only and gives acceptEdits the same unattended write and shell flags as bypassPermissions", () => {
     const plan = adapter.buildCommand(job({}, { adapter: "cursor", access: "plan" }), prompt, contextPath);
     assert.ok(plan.args.includes("--mode"));
     assert.equal(plan.args[plan.args.indexOf("--mode") + 1], "plan");
     assert.equal(plan.args.includes("--force"), false);
+    assert.equal(plan.args.includes("--sandbox"), false);
     assert.equal(plan.args.at(-1), prompt);
 
     const bypass = adapter.buildCommand(
@@ -359,6 +360,7 @@ describe("cursor adapter", () => {
     );
     assert.ok(bypass.args.includes("--force"));
     assert.equal(bypass.args.includes("--mode"), false);
+    assert.equal(bypass.args.includes("--sandbox"), false);
     assert.equal(bypass.args.at(-1), prompt);
 
     const accept = adapter.buildCommand(
@@ -367,7 +369,12 @@ describe("cursor adapter", () => {
       contextPath,
     );
     assert.equal(accept.args.includes("--mode"), false);
-    assert.equal(accept.args.includes("--force"), false);
+    assert.equal(accept.args.includes("--sandbox"), false);
+    assert.ok(accept.args.includes("--force"));
+    assert.equal(accept.args.at(-1), prompt);
+    // Cursor CLI has no acceptEdits mode. --force is Run Everything, and unrestricted
+    // approval ignores --sandbox, so the two writable modes cannot be split further.
+    assert.deepEqual(accept.args, bypass.args);
   });
 
   it("resumes a session and passes an optional model", () => {
