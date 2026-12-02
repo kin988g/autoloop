@@ -3,14 +3,37 @@ import type { AgentAdapter, AgentParsedOutput, Job } from "./types.ts";
 
 const DEFAULT_BIN = "codex";
 
+export interface CodexAdapterConfig {
+  bin?: string;
+  /** Defaults to the current process. Tests pass an explicit platform. */
+  platform?: NodeJS.Platform;
+}
+
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   return value as Record<string, unknown>;
 }
 
-function sandboxArgs(access: Job["rule"]["agent"]["access"]): string[] {
+/**
+ * Map AutoLoop access onto Codex CLI sandbox flags.
+ *
+ * On Windows, Codex keeps the native sandbox disabled unless a backend is
+ * selected. An explicit `--sandbox workspace-write` is then rewritten to
+ * read-only, so shell commands and workspace writes are rejected. `unelevated`
+ * turns on the restricted-token backend, which does not need an administrator
+ * setup step, and leaves the policy at workspace-write (workdir, /tmp, and
+ * TMPDIR). The value is a bare TOML string: Codex accepts `-c key=value`
+ * without quotes, and the token has no cmd.exe metacharacters, so the
+ * existing `.cmd` wrapper forwards it unchanged. Other platforms already
+ * enforce workspace-write, and plan / bypassPermissions are unchanged.
+ */
+function sandboxArgs(access: Job["rule"]["agent"]["access"], platform: NodeJS.Platform): string[] {
   if (access === "plan") return ["--sandbox", "read-only"];
-  if (access === "acceptEdits") return ["--sandbox", "workspace-write"];
+  if (access === "acceptEdits") {
+    const args = ["--sandbox", "workspace-write"];
+    if (platform === "win32") args.push("-c", "windows.sandbox=unelevated");
+    return args;
+  }
   return ["--dangerously-bypass-approvals-and-sandbox"];
 }
 
@@ -85,15 +108,16 @@ export function parseCodexStdout(stdout: string): AgentParsedOutput | undefined 
   return parseCodexDocuments(documents);
 }
 
-export function createCodexAdapter(config?: { bin?: string }): AgentAdapter {
+export function createCodexAdapter(config?: CodexAdapterConfig): AgentAdapter {
   const bin = config?.bin || DEFAULT_BIN;
+  const platform = config?.platform ?? process.platform;
 
   return {
     name: "codex",
     buildCommand(job: Job, prompt: string, contextPath: string) {
       const args = ["exec"];
       if (job.sessionId) args.push("resume", job.sessionId);
-      args.push(...sandboxArgs(job.rule.agent.access), "--json", prompt);
+      args.push(...sandboxArgs(job.rule.agent.access, platform), "--json", prompt);
       return {
         bin,
         args,

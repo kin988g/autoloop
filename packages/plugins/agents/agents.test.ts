@@ -145,18 +145,19 @@ describe("claude adapter", () => {
 
 describe("codex adapter", () => {
   it("builds exec --json with sandbox mapped from access", () => {
-    const plan = codexAdapter.buildCommand(job({}, { access: "plan" }), prompt, contextPath);
+    const adapter = createCodexAdapter({ platform: "linux" });
+    const plan = adapter.buildCommand(job({}, { access: "plan" }), prompt, contextPath);
     assert.equal(plan.bin, "codex");
     assert.deepEqual(plan.args, ["exec", "--sandbox", "read-only", "--json", prompt]);
 
-    const edit = codexAdapter.buildCommand(
+    const edit = adapter.buildCommand(
       job({}, { access: "acceptEdits" }),
       prompt,
       contextPath,
     );
     assert.deepEqual(edit.args, ["exec", "--sandbox", "workspace-write", "--json", prompt]);
 
-    const bypass = codexAdapter.buildCommand(
+    const bypass = adapter.buildCommand(
       job({}, { access: "bypassPermissions" }),
       prompt,
       contextPath,
@@ -173,6 +174,57 @@ describe("codex adapter", () => {
       AUTOLOOP_LANE: "inbox",
       AUTOLOOP_RULE_NAME: "demo",
     });
+  });
+
+  it("selects the unelevated Windows sandbox for acceptEdits so workspace-write is not downgraded", () => {
+    const adapter = createCodexAdapter({
+      bin: "C:\\Users\\kwang2\\AppData\\Roaming\\npm\\codex.cmd",
+      platform: "win32",
+    });
+    const edit = adapter.buildCommand(job({}, { access: "acceptEdits" }), prompt, contextPath);
+    assert.equal(edit.bin, "C:\\Users\\kwang2\\AppData\\Roaming\\npm\\codex.cmd");
+    assert.deepEqual(edit.args, [
+      "exec",
+      "--sandbox",
+      "workspace-write",
+      "-c",
+      "windows.sandbox=unelevated",
+      "--json",
+      prompt,
+    ]);
+    assert.equal(edit.args.includes("--dangerously-bypass-approvals-and-sandbox"), false);
+
+    const resumed = adapter.buildCommand(
+      job({ sessionId: "thr_123" }, { access: "acceptEdits" }),
+      prompt,
+      contextPath,
+    );
+    assert.deepEqual(resumed.args, [
+      "exec",
+      "resume",
+      "thr_123",
+      "--sandbox",
+      "workspace-write",
+      "-c",
+      "windows.sandbox=unelevated",
+      "--json",
+      prompt,
+    ]);
+
+    const plan = adapter.buildCommand(job({}, { access: "plan" }), prompt, contextPath);
+    assert.deepEqual(plan.args, ["exec", "--sandbox", "read-only", "--json", prompt]);
+
+    const bypass = adapter.buildCommand(
+      job({}, { access: "bypassPermissions" }),
+      prompt,
+      contextPath,
+    );
+    assert.deepEqual(bypass.args, [
+      "exec",
+      "--dangerously-bypass-approvals-and-sandbox",
+      "--json",
+      prompt,
+    ]);
   });
 
   it("resumes with exec resume <sessionId> --json", () => {
