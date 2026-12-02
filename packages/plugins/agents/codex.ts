@@ -91,7 +91,9 @@ export function createCodexAdapter(config?: { bin?: string }): AgentAdapter {
   return {
     name: "codex",
     buildCommand(job: Job, prompt: string, contextPath: string) {
-      const args = ["exec"];
+      // Codex refuses to start outside a trusted git directory unless this flag
+      // is present. It is an `exec` option and must come before `resume`.
+      const args = ["exec", "--skip-git-repo-check"];
       if (job.sessionId) args.push("resume", job.sessionId);
       args.push(...sandboxArgs(job.rule.agent.access), "--json", prompt);
       return {
