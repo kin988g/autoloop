@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { decide, buildJob, DecisionError, type DecisionInput } from "../kernel/decide.ts";
 import { emptyView, evolve, ProjectionChanges, replay } from "../kernel/evolve.ts";
-import { nextCronAt } from "../kernel/cron.ts";
+import { latestCronAt, nextCronAt } from "../kernel/cron.ts";
 import { findActiveRun, findQueuedRun, resolveLane, ruleByName } from "../kernel/rules.ts";
 import type {
   AppConfig,
@@ -31,6 +31,9 @@ import {
   saveSecrets,
   secretList,
 } from "./files.ts";
+
+/** A restart this close to a cron minute still counts as that minute. */
+const CRON_GRACE_MS = 15_000;
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -164,6 +167,8 @@ export class Runtime {
   private configListeners: Set<() => void>;
   private cronTimer: ReturnType<typeof setTimeout> | undefined;
   private tickTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Next cron instant each rule was armed for. A late timer still belongs to that instant. */
+  private cronArmed = new Map<string, number>();
   private schedulersOn = false;
   private closed = false;
   private nextCronDue: number | undefined;
@@ -504,15 +509,29 @@ export class Runtime {
       if (!rule.enabled || rule.paused || this.view.pauses[rule.name] !== undefined) continue;
       const zone = rule.trigger.timezone || zoneDefault;
       const last = this.lastCronEventAt(rule.name);
-      const after = last ?? now - 1;
-      const due = nextCronAt(rule.trigger.cron, after, zone);
-      if (due === undefined || due > now) continue;
-      // Avoid firing twice for the same scheduled instant.
-      if (last !== undefined && last >= due) continue;
+      const due = this.dueCronAt(rule.name, rule.trigger.cron, last, now, zone);
+      if (due === undefined) continue;
       const result = this.commit({ type: "cron", ruleName: rule.name, payload: { scheduledAt: due } }, now);
       facts.push(...result.facts);
     }
     return facts;
+  }
+
+  /**
+   * The slot this wake should run. Timers fire a few milliseconds after the
+   * minute, and `nextCronAt` skips that minute, so a rule that has never run
+   * would otherwise wait forever. An armed slot is kept even if the process
+   * was late. A fresh start only accepts a slot from the last few seconds,
+   * so opening the hub later in the hour does not replay the missed time.
+   */
+  private dueCronAt(ruleName: string, expr: string, last: number | undefined, now: number, zone: string): number | undefined {
+    const armed = this.cronArmed.get(ruleName);
+    if (armed !== undefined && armed <= now && (last === undefined || last < armed)) return armed;
+    const opened = latestCronAt(expr, last ?? now - CRON_GRACE_MS, now, zone);
+    if (opened === undefined || opened > now) return undefined;
+    if (last === undefined && now - opened > CRON_GRACE_MS) return undefined;
+    if (last !== undefined && last >= opened) return undefined;
+    return opened;
   }
 
   private lastCronEventAt(ruleName: string): number | undefined {
@@ -635,10 +654,25 @@ export class Runtime {
     return cards;
   }
 
+  private noteCronArm(now: number): void {
+    const zoneDefault = this.config.hub.timezone || "Asia/Shanghai";
+    const armed = new Map<string, number>();
+    for (const rule of this.view.rules) {
+      if (rule.trigger.type !== "cron" || !rule.trigger.cron) continue;
+      if (!rule.enabled || rule.paused || this.view.pauses[rule.name] !== undefined) continue;
+      const zone = rule.trigger.timezone || zoneDefault;
+      const last = this.lastCronEventAt(rule.name);
+      const at = nextCronAt(rule.trigger.cron, last ?? now, zone);
+      if (at !== undefined) armed.set(rule.name, at);
+    }
+    this.cronArmed = armed;
+  }
+
   private armSchedulers(): void {
     if (!this.schedulersOn || this.closed) return;
     this.clearTimers();
     const now = this.now();
+    this.noteCronArm(now);
     const due = this.nextDueAt(now);
     if (due === undefined) return;
     const delay = Math.max(0, Math.min(due - now, 2_147_483_647));
