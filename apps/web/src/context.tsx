@@ -109,10 +109,19 @@ export function HubProvider({ children }: { children: ReactNode }) {
 
   const toast = useCallback((item: Omit<ToastItem, "id">) => {
     const id = `t-${Date.now()}-${toastSeq++}`;
-    setToasts((prev) => [...prev.slice(-4), { ...item, id }]);
-    if (item.kind === "error") return;
+    const action = item.action
+      ? {
+          label: item.action.label,
+          onClick: () => {
+            item.action?.onClick();
+            setToasts((prev) => prev.filter((entry) => entry.id !== id));
+          },
+        }
+      : undefined;
+    setToasts((prev) => [...prev.slice(-4), { ...item, id, action }]);
+    if (item.kind === "error" || action) return;
     window.setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
+      setToasts((prev) => prev.filter((entry) => entry.id !== id));
     }, 5200);
   }, []);
 

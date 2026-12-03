@@ -386,7 +386,9 @@ function RuleForm({
   onRename: (name: string) => void;
   onChange: (updater: (rule: Rule) => Rule) => void;
 }) {
+  const { config } = useHub();
   const [customChannel, setCustomChannel] = useState("");
+  const adapterEnabled = rule.agent.adapter ? config.agents[rule.agent.adapter]?.enabled === true : true;
   const nameClash = useMemo(() => {
     const name = rule.name.trim();
     return name.length > 0 && allNames.filter((item) => item === rule.name).length > 1;
@@ -527,7 +529,11 @@ function RuleForm({
       <div className="editor-section">
         <div className="section-title">执行器</div>
         <div className="form-grid">
-          <Field label="执行器" help={ruleHelp.adapter}>
+          <Field
+            label="执行器"
+            help={ruleHelp.adapter}
+            error={adapterEnabled ? undefined : "这个执行器还没启用。到「Agent 与参数」打开它，才能保存。"}
+          >
             <select
               value={rule.agent.adapter}
               onChange={(event) =>
@@ -541,6 +547,7 @@ function RuleForm({
               {AGENT_ADAPTERS.map((adapter) => (
                 <option key={adapter} value={adapter}>
                   {adapterLabel(adapter)}
+                  {config.agents[adapter]?.enabled === true ? "" : "（未启用）"}
                 </option>
               ))}
             </select>
