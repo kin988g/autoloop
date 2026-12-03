@@ -9,7 +9,7 @@ export function triggerOverview(type: TriggerType): ReactNode {
   const lead: Record<TriggerType, ReactNode> = {
     cron: (
       <p>
-        按时间表自动运行。下面的 cron 必填，时区可以留空。规则需要保持启用，并且没有暂停，到点才会跑。
+        按时间表自动运行。选择重复方式，再填写或点选时间，例如 09:00。时区可以留空。规则需要保持启用，到点才会跑。
       </p>
     ),
     webhook: (
@@ -33,7 +33,7 @@ export function triggerOverview(type: TriggerType): ReactNode {
       {lead[type]}
       <ul>
         <li>
-          <strong>定时</strong>：到点运行，表达式必须是 5 段。
+          <strong>定时</strong>：到点运行。时间用 09:00 这种格式，可以填写，也可以点选。
         </li>
         <li>
           <strong>Webhook</strong>：匹配来源；事件类型是可选过滤器。
@@ -72,10 +72,9 @@ export const ruleHelp = {
   ),
   cron: (
     <>
-      <p>
-        必填，正好 5 段，用空格分开：分、时、日、月、周。例如 <Code>0 9 * * *</Code> 是每天 09:00，<Code>0 9 * * 1-5</Code> 是工作日 09:00。
-      </p>
-      <p>周几用 0 到 7，0 和 7 都表示周日。可以点下面的常用时间，也可以自己改。</p>
+      <p>先选多久跑一次，再把时间写成 <Code>09:00</Code>。可以直接输入，也可以从列表或右侧时钟里选。</p>
+      <p>工作日是周一到周五。每周可以勾选具体星期，周日选「日」。下面的快捷项会一次填好。</p>
+      <p>只有原来的规则用了更复杂的时间时，才需要选「自定义」。</p>
     </>
   ),
   timezone: (
@@ -83,7 +82,7 @@ export const ruleHelp = {
       <p>
         可选。留空时使用 Hub 的时区，默认一般是 <Code>Asia/Shanghai</Code>，可在「Agent」页的 Hub 设置里修改。
       </p>
-      <p>要填的话必须是有效时区名。表达式里的小时按这个时区计算。</p>
+        <p>要填的话必须是有效时区名。上面的时间按这个时区计算。</p>
     </>
   ),
   webhookSource: (

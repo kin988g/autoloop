@@ -16,6 +16,7 @@ import {
   type Rule,
   type TriggerType,
 } from "../types";
+import { CronScheduleFields } from "../components/CronScheduleFields";
 import { ConfirmDialog, Empty, Field, HelpTip, SaveBar, StatusChip, Toggle } from "../components/ui";
 import { ruleChannelHelp, ruleHelp, triggerOverview } from "../fieldHelp";
 
@@ -35,7 +36,7 @@ function validateRuleFields(rule: Rule, names: ReadonlySet<string>, config: AppC
   const trigger = rule.trigger;
   if (!trigger?.type) return { field: "trigger", message: "请选择触发方式。" };
   if (trigger.type === "cron" && (!trigger.cron || !parseCron(trigger.cron))) {
-    return { field: "cron", message: "请输入有效的 5 段 cron 表达式，例如 0 9 * * *。" };
+    return { field: "cron", message: "请填写有效时间，例如 09:00。" };
   }
   if (trigger.type === "cron" && trigger.timezone && !isValidTimeZone(trigger.timezone)) {
     return { field: "timezone", message: "请输入有效的时区，例如 Asia/Shanghai。" };
@@ -573,15 +574,11 @@ function RuleForm({
         </Field>
         {rule.trigger.type === "cron" ? (
           <div className="form-grid">
-            <Field label="cron（5 段）" className="span-2" help={ruleHelp.cron} error={fieldError("cron")}>
-              <input
-                className="mono"
-                type="text" data-rule-field="cron"
-                value={rule.trigger.cron ?? ""}
-                onChange={(event) => onChange((current) => ({ ...current, trigger: { ...current.trigger, cron: event.target.value } }))}
-                placeholder="0 9 * * *"
-              />
-            </Field>
+            <CronScheduleFields
+              cron={rule.trigger.cron ?? ""}
+              error={fieldError("cron")}
+              onChange={(cron) => onChange((current) => ({ ...current, trigger: { ...current.trigger, cron } }))}
+            />
             <div className="span-2 option-row" style={{ marginBottom: 12 }}>
               {CRON_PRESETS.map((preset) => (
                 <button
