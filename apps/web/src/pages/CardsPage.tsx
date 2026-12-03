@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Bell, CheckCircle2, CircleDot, Inbox } from "lucide-react";
 import { api, ApiError } from "../api";
-import { useHub } from "../context";
+import { useHub, type ToastItem } from "../context";
 import { RelativeTime } from "../components/LiveTime";
 import { formatDateTime } from "../format";
 import type { Card, CardStatus } from "../types";
@@ -34,7 +34,7 @@ export function CardsPage() {
       <div className="page-header">
         <div>
           <h2>网页拍板卡片</h2>
-          <p>处理 Agent 发出的 ask 决策，查看 notice，并在完成后 resolve 卡片。</p>
+          <p>回答 Agent 的提问，或看一条通知。</p>
         </div>
       </div>
 
@@ -100,15 +100,17 @@ function CardPanel({
 }: {
   card: Card;
   onChanged: () => Promise<void>;
-  onToast: (item: { kind: "ok" | "error" | "info"; title: string; detail?: string }) => void;
+  onToast: (item: Omit<ToastItem, "id">) => void;
 }) {
+  const { openRun } = useHub();
   const [choice, setChoice] = useState(card.answer?.choice ?? "");
   const [text, setText] = useState(card.answer?.text ?? "");
   const [responder, setResponder] = useState("");
   const [summary, setSummary] = useState("");
   const [busy, setBusy] = useState(false);
   const canAnswer = card.kind === "ask" && card.status === "open";
-  const canResolve = card.status === "open" || card.status === "decided";
+  const unansweredAsk = card.kind === "ask" && card.status === "open" && !card.answer;
+  const canClose = (card.status === "open" || card.status === "decided") && !unansweredAsk;
 
   const submitAnswer = async () => {
     if (!choice && !text.trim()) {
@@ -139,10 +141,10 @@ function CardPanel({
     setBusy(true);
     try {
       await api.resolveCard(card.id, summary.trim() || undefined);
-      onToast({ kind: "ok", title: "卡片已 resolve", detail: card.id });
+      onToast({ kind: "ok", title: "卡片已关闭", detail: card.title || card.id });
       await onChanged();
     } catch (error) {
-      onToast({ kind: "error", title: "Resolve 失败", detail: error instanceof ApiError ? error.message : "未知错误" });
+      onToast({ kind: "error", title: "关闭失败", detail: error instanceof ApiError ? error.message : "未知错误" });
     } finally {
       setBusy(false);
     }
@@ -164,8 +166,12 @@ function CardPanel({
       </header>
       {card.body ? <div className="body">{card.body}</div> : null}
       <div className="mono dim">
-        card {card.id}
-        {card.runId ? ` · run ${card.runId}` : ""}
+        {card.id}
+        {card.runId ? (
+          <button className="btn sm" type="button" style={{ marginLeft: 8 }} onClick={() => openRun(card.runId as string)}>
+            查看这次运行
+          </button>
+        ) : null}
       </div>
 
       {canAnswer ? (
@@ -184,10 +190,10 @@ function CardPanel({
               ))}
             </div>
           ) : null}
-          <Field label="自由回复（text）">
+          <Field label="补充说明">
             <textarea value={text} onChange={(event) => setText(event.target.value)} placeholder="可选补充说明" />
           </Field>
-          <Field label="答复人（responder，可选）">
+          <Field label="答复人（可选）">
             <input value={responder} onChange={(event) => setResponder(event.target.value)} placeholder="你的名字" />
           </Field>
           <button className="btn primary" disabled={busy} onClick={() => void submitAnswer()}>
@@ -210,13 +216,13 @@ function CardPanel({
         </div>
       ) : null}
 
-      {canResolve ? (
+      {canClose ? (
         <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
-          <Field label="Resolve 摘要（可选）" className="span-2">
-            <input value={summary} onChange={(event) => setSummary(event.target.value)} placeholder="summary" />
+          <Field label="关闭说明（可选）" className="span-2">
+            <input value={summary} onChange={(event) => setSummary(event.target.value)} placeholder="一句话说明" />
           </Field>
           <button className="btn" disabled={busy} onClick={() => void submitResolve()} style={{ marginBottom: 12 }}>
-            Resolve
+            关闭卡片
           </button>
         </div>
       ) : null}

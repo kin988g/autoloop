@@ -35,11 +35,22 @@ export interface ToastItem {
   kind: "ok" | "error" | "info";
   title: string;
   detail?: string;
+  action?: { label: string; onClick: () => void };
+}
+
+const PAGES: PageId[] = ["monitor", "cards", "rules", "agents", "channels", "secrets"];
+
+function pageFromHash(): PageId {
+  const raw = window.location.hash.replace(/^#\/?/, "");
+  return PAGES.includes(raw as PageId) ? (raw as PageId) : "monitor";
 }
 
 interface HubContextValue {
   page: PageId;
   setPage: (page: PageId) => void;
+  focusRunId: string | null;
+  openRun: (id: string) => void;
+  clearFocusRun: () => void;
   baseUrl: string;
   token: string;
   setConnection: (baseUrl: string, token: string) => void;
@@ -69,7 +80,18 @@ const HubContext = createContext<HubContextValue | null>(null);
 let toastSeq = 0;
 
 export function HubProvider({ children }: { children: ReactNode }) {
-  const [page, setPage] = useState<PageId>("monitor");
+  const [page, setPageState] = useState<PageId>(() => pageFromHash());
+  const [focusRunId, setFocusRunId] = useState<string | null>(null);
+  const setPage = useCallback((next: PageId) => {
+    setPageState(next);
+    const hash = `#/${next}`;
+    if (window.location.hash !== hash) window.location.hash = hash;
+  }, []);
+  const openRun = useCallback((id: string) => {
+    setFocusRunId(id);
+    setPage("monitor");
+  }, [setPage]);
+  const clearFocusRun = useCallback(() => setFocusRunId(null), []);
   const [baseUrl, setBaseUrl] = useState(getStoredBaseUrl);
   const [token, setToken] = useState(getStoredToken);
   const [health, setHealth] = useState<Healthz | null>(null);
@@ -88,6 +110,7 @@ export function HubProvider({ children }: { children: ReactNode }) {
   const toast = useCallback((item: Omit<ToastItem, "id">) => {
     const id = `t-${Date.now()}-${toastSeq++}`;
     setToasts((prev) => [...prev.slice(-4), { ...item, id }]);
+    if (item.kind === "error") return;
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 5200);
@@ -118,6 +141,12 @@ export function HubProvider({ children }: { children: ReactNode }) {
     } finally {
       setRefreshing(false);
     }
+  }, []);
+
+  useEffect(() => {
+    const onHash = () => setPageState(pageFromHash());
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
   useEffect(() => {
@@ -201,6 +230,9 @@ export function HubProvider({ children }: { children: ReactNode }) {
     () => ({
       page,
       setPage,
+      focusRunId,
+      openRun,
+      clearFocusRun,
       baseUrl,
       token,
       setConnection,
@@ -225,6 +257,9 @@ export function HubProvider({ children }: { children: ReactNode }) {
     }),
     [
       page,
+      focusRunId,
+      openRun,
+      clearFocusRun,
       baseUrl,
       token,
       setConnection,

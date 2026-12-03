@@ -3,7 +3,7 @@ import { Plus, RefreshCw, Trash2 } from "lucide-react";
 import { api, ApiError } from "../api";
 import { useHub } from "../context";
 import { COMMON_SECRET_KEYS, type SecretKey } from "../types";
-import { Empty, Field } from "../components/ui";
+import { ConfirmDialog, Empty, Field } from "../components/ui";
 import { secretHelp } from "../fieldHelp";
 
 export function SecretsPage() {
@@ -13,6 +13,7 @@ export function SecretsPage() {
   const [name, setName] = useState("");
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<null | { kind: "overwrite" | "remove"; name: string }>(null);
 
   const reload = useCallback(async () => {
     setLoading(true);
@@ -29,12 +30,7 @@ export function SecretsPage() {
     void reload();
   }, [reload]);
 
-  const save = async () => {
-    const key = name.trim();
-    if (!key || !value) {
-      toast({ kind: "error", title: "请填写密钥名和值" });
-      return;
-    }
+  const write = async (key: string) => {
     setBusy(true);
     try {
       const result = await api.putSecrets({ set: { [key]: value } });
@@ -48,8 +44,21 @@ export function SecretsPage() {
     }
   };
 
+  const save = async () => {
+    const key = name.trim();
+    if (!key || !value) {
+      toast({ kind: "error", title: "请填写密钥名和值" });
+      return;
+    }
+    if (keys.some((item) => item.name === key && item.configured)) {
+      setPending({ kind: "overwrite", name: key });
+      return;
+    }
+    await write(key);
+  };
+
   const unset = async (key: string) => {
-    if (!window.confirm(`确定移除密钥 ${key} 吗？控制台不会展示原始值，此操作不可恢复。`)) return;
+    setPending(null);
     setBusy(true);
     try {
       const result = await api.putSecrets({ unset: [key] });
@@ -67,7 +76,7 @@ export function SecretsPage() {
       <div className="page-header">
         <div>
           <h2>密钥管理</h2>
-          <p>只展示密钥名与是否已配置，永不显示原始值。通过 `PUT /v1/secrets` 写入或删除。</p>
+          <p>只展示名字和是否已配置。旧值不能从这里查看。</p>
         </div>
         <div className="page-header-actions">
           <button className="btn" onClick={() => void reload()}>
@@ -121,7 +130,7 @@ export function SecretsPage() {
                     <span className={`badge ${item.configured ? "ok" : ""}`}>{item.configured ? "已配置" : "未配置"}</span>
                   </div>
                 </div>
-                <button className="btn sm danger" disabled={busy} onClick={() => void unset(item.name)}>
+                <button className="btn sm danger" disabled={busy} onClick={() => setPending({ kind: "remove", name: item.name })}>
                   <Trash2 size={14} strokeWidth={1.75} />
                   移除
                 </button>
@@ -130,6 +139,28 @@ export function SecretsPage() {
           </div>
         )}
       </section>
+      {pending?.kind === "overwrite" ? (
+        <ConfirmDialog
+          title="覆盖密钥"
+          body={`将覆盖「${pending.name}」。旧值不能从这里查看。`}
+          confirmLabel="覆盖"
+          onClose={() => setPending(null)}
+          onConfirm={() => {
+            const key = pending.name;
+            setPending(null);
+            void write(key);
+          }}
+        />
+      ) : null}
+      {pending?.kind === "remove" ? (
+        <ConfirmDialog
+          title="移除密钥"
+          body={`移除「${pending.name}」。控制台不会展示原始值，去掉后不能从这里找回。`}
+          confirmLabel="移除"
+          onClose={() => setPending(null)}
+          onConfirm={() => void unset(pending.name)}
+        />
+      ) : null}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Children, cloneElement, isValidElement, useEffect, useId, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { useHub, type ToastItem } from "../context";
@@ -128,9 +128,50 @@ export function Modal({
   wide?: boolean;
   drawer?: boolean;
 }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const dialog = dialogRef.current;
+    const focusable = () =>
+      dialog
+        ? [...dialog.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter(
+            (node) => !node.hasAttribute("disabled"),
+          )
+        : [];
+    focusable()[0]?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const nodes = focusable();
+      if (nodes.length === 0) return;
+      const first = nodes[0];
+      const last = nodes[nodes.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      previous?.focus();
+    };
+  }, []);
+
   return (
     <div className={`overlay${drawer ? " right" : ""}`} onClick={onClose} role="presentation">
       <div
+        ref={dialogRef}
         className={drawer ? "drawer" : "modal"}
         style={wide && !drawer ? { width: "min(720px, 100%)" } : undefined}
         onClick={(event) => event.stopPropagation()}
@@ -150,6 +191,36 @@ export function Modal({
   );
 }
 
+export function ConfirmDialog({
+  title,
+  body,
+  confirmLabel,
+  onConfirm,
+  onClose,
+  danger = true,
+}: {
+  title: string;
+  body: string;
+  confirmLabel: string;
+  onConfirm: () => void;
+  onClose: () => void;
+  danger?: boolean;
+}) {
+  return (
+    <Modal title={title} onClose={onClose}>
+      <p style={{ marginTop: 0 }}>{body}</p>
+      <div className="toolbar" style={{ justifyContent: "flex-end", marginBottom: 0 }}>
+        <button className="btn" type="button" onClick={onClose}>
+          返回
+        </button>
+        <button className={`btn ${danger ? "danger" : "primary"}`} type="button" onClick={onConfirm}>
+          {confirmLabel}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
 export function Toasts() {
   const { toasts, dismissToast } = useHub();
   if (toasts.length === 0) return null;
@@ -164,11 +235,16 @@ export function Toasts() {
 
 function ToastCard({ toast, onClose }: { toast: ToastItem; onClose: () => void }) {
   return (
-    <div className={`toast ${toast.kind}`}>
+    <div className={`toast ${toast.kind}`} role={toast.kind === "error" ? "alert" : "status"}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
         <div>
           <div className="title">{toast.title}</div>
           {toast.detail ? <div className="detail">{toast.detail}</div> : null}
+          {toast.action ? (
+            <button className="btn sm" type="button" style={{ marginTop: 8 }} onClick={toast.action.onClick}>
+              {toast.action.label}
+            </button>
+          ) : null}
         </div>
         <button className="btn icon sm ghost" onClick={onClose} aria-label="关闭通知">
           <X size={14} />
@@ -185,6 +261,7 @@ export function Empty({ children }: { children: ReactNode }) {
 export function Field({
   label,
   hint,
+  error,
   help,
   helpWide,
   children,
@@ -192,25 +269,41 @@ export function Field({
 }: {
   label: string;
   hint?: string;
+  error?: string;
   help?: ReactNode;
   helpWide?: boolean;
   children: ReactNode;
   className?: string;
 }) {
+  const generatedId = useId();
+  const bound = bindFieldControl(children, generatedId);
   return (
     <div className={`field ${className ?? ""}`.trim()}>
       <div className="field-label">
-        <label>{label}</label>
+        <label htmlFor={generatedId}>{label}</label>
         {help ? (
           <HelpTip label={label} wide={helpWide}>
             {help}
           </HelpTip>
         ) : null}
       </div>
-      {children}
+      {bound}
+      {error ? <div className="hint" style={{ color: "var(--danger, #b42318)" }}>{error}</div> : null}
       {hint ? <div className="hint">{hint}</div> : null}
     </div>
   );
+}
+
+function bindFieldControl(children: ReactNode, id: string): ReactNode {
+  let bound = false;
+  return Children.map(children, (child) => {
+    if (bound || !isValidElement(child)) return child;
+    const type = child.type;
+    if (type !== "input" && type !== "select" && type !== "textarea") return child;
+    bound = true;
+    const props = child.props as { id?: string };
+    return cloneElement(child as ReactElement<{ id?: string }>, { id: props.id ?? id });
+  });
 }
 
 export function HelpTip({ label, children, wide }: { label: string; children: ReactNode; wide?: boolean }) {

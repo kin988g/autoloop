@@ -150,9 +150,9 @@ export function adapterLabel(adapter: string): string {
 
 export function accessLabel(access: string): string {
   const map: Record<string, string> = {
-    plan: "Plan（只读规划）",
-    acceptEdits: "Accept Edits（接受编辑）",
-    bypassPermissions: "Bypass Permissions",
+    plan: "只读规划",
+    acceptEdits: "可以改文件",
+    bypassPermissions: "跳过确认",
   };
   return map[access] ?? access;
 }

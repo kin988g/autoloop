@@ -19,20 +19,26 @@ export default function App() {
 
 function ActivePage() {
   const { page } = useHub();
-  switch (page) {
-    case "monitor":
-      return <MonitorPage />;
-    case "cards":
-      return <CardsPage />;
-    case "rules":
-      return <RulesPage />;
-    case "agents":
-      return <AgentsPage />;
-    case "channels":
-      return <ChannelsPage />;
-    case "secrets":
-      return <SecretsPage />;
-    default:
-      return <MonitorPage />;
-  }
+  return (
+    <>
+      <div hidden={page !== "monitor"}>
+        <MonitorPage />
+      </div>
+      <div hidden={page !== "cards"}>
+        <CardsPage />
+      </div>
+      <div hidden={page !== "rules"}>
+        <RulesPage />
+      </div>
+      <div hidden={page !== "agents"}>
+        <AgentsPage />
+      </div>
+      <div hidden={page !== "channels"}>
+        <ChannelsPage />
+      </div>
+      <div hidden={page !== "secrets"}>
+        <SecretsPage />
+      </div>
+    </>
+  );
 }

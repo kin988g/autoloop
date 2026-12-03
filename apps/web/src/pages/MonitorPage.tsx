@@ -1,5 +1,5 @@
-import { useMemo, useState, type ReactNode } from "react";
-import { Activity, Bell, Radio, Send, Timer, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Send, X } from "lucide-react";
 import { api, ApiError } from "../api";
 import { RelativeTime } from "../components/LiveTime";
 import { useHub } from "../context";
@@ -7,11 +7,10 @@ import { formatDateTime, statusLabel, toMillis } from "../format";
 import { useLiveLabel } from "../hooks/useLiveLabel";
 import { presentRunResult, runResultPreview } from "../runResult";
 import { isActiveRunStatus, type Card, type PostEventBody, type RunRecord } from "../types";
-import { Empty, Field, Modal, StatusChip } from "../components/ui";
+import { ConfirmDialog, Empty, Field, Modal, StatusChip } from "../components/ui";
 
 export function MonitorPage() {
-  const { state, toast, refresh, setPage } = useHub();
-  const stats = state?.stats;
+  const { state, toast, refresh, setPage, focusRunId, clearFocusRun } = useHub();
   const runs = state?.runs ?? [];
   const workers = state?.workers ?? [];
   const rules = state?.rules ?? [];
@@ -20,7 +19,15 @@ export function MonitorPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = selectedId ? (runs.find((run) => run.id === selectedId) ?? null) : null;
   const [eventOpen, setEventOpen] = useState(false);
+  const [advancedEvent, setAdvancedEvent] = useState(false);
   const [cancelling, setCancelling] = useState<string | null>(null);
+  const [pendingCancel, setPendingCancel] = useState<RunRecord | null>(null);
+
+  useEffect(() => {
+    if (!focusRunId) return;
+    setSelectedId(focusRunId);
+    clearFocusRun();
+  }, [focusRunId, clearFocusRun]);
 
   const statuses = useMemo(() => Array.from(new Set(runs.map((run) => run.status))).sort(), [runs]);
   const ruleNames = useMemo(() => Array.from(new Set(runs.map((run) => run.ruleName).filter(Boolean))).sort(), [runs]);
@@ -30,14 +37,20 @@ export function MonitorPage() {
     return true;
   });
 
-  const cancel = async (id: string) => {
-    setCancelling(id);
+  const latest = useMemo(() => {
+    if (runs.length === 0) return null;
+    return [...runs].sort((a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0))[0];
+  }, [runs]);
+
+  const cancel = async (run: RunRecord) => {
+    setCancelling(run.id);
+    setPendingCancel(null);
     try {
-      await api.cancelRun(id);
-      toast({ kind: "ok", title: "已发送取消请求", detail: id });
+      await api.cancelRun(run.id);
+      toast({ kind: "ok", title: "已停止这次运行", detail: run.ruleName || run.id });
       await refresh();
     } catch (error) {
-      toast({ kind: "error", title: "取消失败", detail: error instanceof ApiError ? error.message : "未知错误" });
+      toast({ kind: "error", title: "停止失败", detail: error instanceof ApiError ? error.message : "未知错误" });
     } finally {
       setCancelling(null);
     }
@@ -48,27 +61,46 @@ export function MonitorPage() {
       <div className="page-header">
         <div>
           <h2>实时监控</h2>
-          <p>查看 Hub 运行指标、已连接 Worker 与 Live Runs。</p>
+          <p>看每次运行写出的结果。</p>
         </div>
         <div className="page-header-actions">
-          <button className="btn primary" onClick={() => setEventOpen(true)}>
+          {runs.length === 0 ? (
+            <button className="btn primary" type="button" onClick={() => setPage("rules")}>
+              写第一条规则
+            </button>
+          ) : null}
+          <button className="btn" type="button" onClick={() => setEventOpen(true)}>
             <Send size={15} strokeWidth={1.75} />
             发送测试事件
           </button>
         </div>
       </div>
 
-      <div className="kpi-grid">
-        <Kpi label="总 Runs" value={stats?.totalRuns ?? 0} hint="totalRuns" tone="neutral" icon={<Activity size={15} strokeWidth={1.75} />} />
-        <Kpi label="进行中" value={stats?.activeRuns ?? 0} hint="activeRuns" tone="accent" icon={<Timer size={15} strokeWidth={1.75} />} />
-        <Kpi label="待审批卡片" value={stats?.openCards ?? 0} hint="openCards" tone="warn" icon={<Bell size={15} strokeWidth={1.75} />} />
-        <Kpi label="事件总数" value={stats?.totalEvents ?? 0} hint="totalEvents" tone="ok" icon={<Radio size={15} strokeWidth={1.75} />} />
-      </div>
+      <section className="panel lead-run">
+        {latest ? (
+          <>
+            <div className="toolbar" style={{ marginBottom: 0 }}>
+              <h3 style={{ margin: 0 }}>
+                {latest.ruleName || "未命名规则"} · {statusLabel(latest.status)}
+              </h3>
+              <button className="btn sm" type="button" onClick={() => setSelectedId(latest.id)}>
+                打开这次运行
+              </button>
+            </div>
+            <p className="lead-body">{runLeadText(latest)}</p>
+          </>
+        ) : (
+          <>
+            <h3 style={{ margin: 0 }}>还没有运行</h3>
+            <p className="lead-body">写一条规则，让它在这台机器上自己跑。结果会出现在这里。</p>
+          </>
+        )}
+      </section>
 
       <div className="grid-2">
         <section className="panel">
           <div className="toolbar">
-            <h3>Live Runs</h3>
+            <h3>运行</h3>
             <select value={ruleFilter} onChange={(event) => setRuleFilter(event.target.value)}>
               <option value="">全部规则</option>
               {ruleNames.map((name) => (
@@ -96,16 +128,16 @@ export function MonitorPage() {
             </div>
           ) : null}
           {filtered.length === 0 ? (
-            <Empty>暂无运行记录。可以用「发送测试事件」或在规则页点击「立即运行」。</Empty>
+            <Empty>还没有运行。写一条规则，或用右上角的「发送测试事件」试一次。</Empty>
           ) : (
             <div className="table-wrap">
               <table>
                 <thead>
                   <tr>
-                    <th>Run</th>
+                    <th>结果</th>
                     <th>规则</th>
                     <th>状态</th>
-                    <th>Lane</th>
+                    <th>车道</th>
                     <th>时长 / Token</th>
                     <th>时间</th>
                     <th></th>
@@ -114,18 +146,18 @@ export function MonitorPage() {
                 <tbody>
                   {filtered.map((run) => {
                     const usage = usageLabel(run.usage);
-                    const preview = runResultPreview(run);
+                    const lead = runLeadText(run);
                     return (
-                      <tr key={run.id} className="clickable" onClick={() => setSelectedId(run.id)}>
+                      <tr key={run.id}>
                         <td>
-                          <div className="mono truncate" title={run.id}>
-                            {run.id}
-                          </div>
-                          {preview ? (
-                            <div className="result-preview" title={preview}>
-                              {preview}
+                          <button className="result-link" type="button" onClick={() => setSelectedId(run.id)}>
+                            <div className="result-lead" title={lead}>
+                              {lead}
                             </div>
-                          ) : null}
+                            <div className="mono dim truncate" title={run.id}>
+                              {run.id}
+                            </div>
+                          </button>
                         </td>
                         <td>{run.ruleName || "—"}</td>
                         <td>
@@ -146,12 +178,9 @@ export function MonitorPage() {
                             <button
                               className="btn sm danger"
                               disabled={cancelling === run.id}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                void cancel(run.id);
-                              }}
+                              onClick={() => setPendingCancel(run)}
                             >
-                              {cancelling === run.id ? "取消中…" : "取消"}
+                              {cancelling === run.id ? "停止中…" : "停止"}
                             </button>
                           ) : null}
                         </td>
@@ -165,13 +194,20 @@ export function MonitorPage() {
         </section>
 
         <section className="panel">
-          <h3>已连接 Workers</h3>
+          <h3>Worker</h3>
           {workers.length === 0 ? (
-            <Empty>暂无 Worker 心跳。确认 worker.enabled 并且 Worker 进程已启动。</Empty>
+            <Empty>
+              还没有 Worker 心跳。
+              <button className="btn sm" type="button" style={{ marginLeft: 8 }} onClick={() => openWorkerSettings(setPage)}>
+                打开 Worker 设置
+              </button>
+            </Empty>
           ) : (
             <div className="worker-list">
               {workers.map((worker) => {
                 const online = worker.connected !== false && worker.online !== false;
+                const finished = new Set(runs.filter((run) => !isActiveRunStatus(run.status)).map((run) => run.id));
+                const busy = worker.running.filter((id) => !finished.has(id));
                 return (
                   <div className="worker-item" key={worker.name}>
                     <div>
@@ -181,7 +217,7 @@ export function MonitorPage() {
                       </div>
                       <div className="dim" style={{ marginTop: 4 }}>
                         {typeof worker.capacity === "number" ? `容量 ${worker.capacity}` : "容量 —"}
-                        {` · 占用 ${worker.running.length}`}
+                        {` · 占用 ${busy.length}`}
                         {worker.lastSeenAt ? (
                           <>
                             {" "}
@@ -191,13 +227,18 @@ export function MonitorPage() {
                           ""
                         )}
                       </div>
-                      {worker.running.length > 0 ? (
+                      {busy.length > 0 ? (
                         <div className="mono dim" style={{ marginTop: 4 }}>
-                          {worker.running.join(", ")}
+                          {busy.join(", ")}
                         </div>
                       ) : null}
                     </div>
-                    <StatusChip status={online ? "running" : "closed"} />
+                    <div style={{ display: "grid", justifyItems: "end", gap: 6 }}>
+                      <strong>{online ? (busy.length > 0 ? `正在跑 ${busy.length} 条` : "在线") : "离线"}</strong>
+                      <button className="btn sm" type="button" onClick={() => openWorkerSettings(setPage)}>
+                        打开 Worker 设置
+                      </button>
+                    </div>
                   </div>
                 );
               })}
@@ -212,7 +253,7 @@ export function MonitorPage() {
       </div>
 
       {selected ? (
-        <Modal title={`Run ${selected.id}`} onClose={() => setSelectedId(null)} drawer>
+        <Modal title={`${selected.ruleName || "未命名规则"} · ${statusLabel(selected.status)}`} onClose={() => setSelectedId(null)} drawer>
           <RunResult
             run={selected}
             cards={state?.cards ?? []}
@@ -221,6 +262,8 @@ export function MonitorPage() {
               setPage("cards");
             }}
           />
+          <details>
+            <summary>详细记录</summary>
           <dl className="kv">
             <dt>规则</dt>
             <dd>{selected.ruleName || "—"}</dd>
@@ -266,48 +309,52 @@ export function MonitorPage() {
                 : "—"}
             </dd>
           </dl>
+          </details>
           {isActiveRunStatus(selected.status) ? (
             <div className="toolbar" style={{ marginTop: 16, marginBottom: 0 }}>
               <button
                 className="btn danger"
                 disabled={cancelling === selected.id}
-                onClick={() => void cancel(selected.id)}
+                onClick={() => setPendingCancel(selected)}
               >
-                取消该 Run
+                停止这次运行
               </button>
             </div>
           ) : null}
         </Modal>
       ) : null}
 
-      {eventOpen ? <EventModal onClose={() => setEventOpen(false)} /> : null}
+      {eventOpen ? (
+        <EventModal advanced={advancedEvent} onToggleAdvanced={() => setAdvancedEvent((open) => !open)} onClose={() => setEventOpen(false)} />
+      ) : null}
+      {pendingCancel ? (
+        <ConfirmDialog
+          title="停止这次运行"
+          body={`停止正在执行的「${pendingCancel.ruleName || pendingCancel.id}」？`}
+          confirmLabel="停止"
+          onClose={() => setPendingCancel(null)}
+          onConfirm={() => void cancel(pendingCancel)}
+        />
+      ) : null}
     </div>
   );
 }
 
-function Kpi({
-  label,
-  value,
-  hint,
-  tone,
-  icon,
-}: {
-  label: string;
-  value: number;
-  hint: string;
-  tone: "accent" | "ok" | "warn" | "neutral";
-  icon: ReactNode;
-}) {
-  return (
-    <div className="kpi">
-      <div className="kpi-top">
-        <div className="label">{label}</div>
-        <span className={`kpi-icon ${tone}`}>{icon}</span>
-      </div>
-      <div className="value">{value}</div>
-      <div className="hint">{hint}</div>
-    </div>
-  );
+function openWorkerSettings(setPage: (page: "agents") => void) {
+  setPage("agents");
+  window.setTimeout(() => document.getElementById("worker")?.scrollIntoView({ block: "start" }), 50);
+}
+
+function runLeadText(run: RunRecord): string {
+  if (isActiveRunStatus(run.status)) return "还在跑，完成后正文会出现在这里。";
+  const preview = runResultPreview(run);
+  if (preview) return preview;
+  if (run.error) return run.error;
+  if (run.status === "failed" || run.outcome === "failed") return "这次运行失败了。打开详情看下一步。";
+  if (run.status === "cancelled" || run.status === "canceled" || run.outcome === "cancelled" || run.outcome === "canceled") {
+    return "这次运行已停止，没有留下正文。";
+  }
+  return "这次运行没有留下正文。";
 }
 
 function formatDurationMs(ms: number): string {
@@ -412,50 +459,77 @@ function RunResult({
           ))
         : null}
       {hasOutput ? <pre className="result-output">{presented.output}</pre> : null}
-      {!hasOutput && !showCards && !showFallback ? (
+      {isActiveRunStatus(run.status) && !hasOutput && !showCards && !showFallback ? (
         <p className="dim" style={{ margin: 0 }}>
-          这次运行没有留下可展示的正文。
+          还在跑，完成后正文会出现在这里。
+        </p>
+      ) : null}
+      {!isActiveRunStatus(run.status) && (run.status === "failed" || run.outcome === "failed") ? (
+        <p style={{ margin: "8px 0 0" }}>
+          {run.error ? `失败：${run.error}。` : "这次运行失败了。"}
+          到「Agent 与参数」确认执行器已启用、工作目录存在，并且 Worker 在线。
+        </p>
+      ) : null}
+      {!isActiveRunStatus(run.status) && run.status !== "failed" && run.outcome !== "failed" && run.status !== "cancelled" && run.status !== "canceled" && run.outcome !== "cancelled" && run.outcome !== "canceled" && !hasOutput && !showCards && !showFallback ? (
+        <p className="dim" style={{ margin: 0 }}>
+          这次运行没有留下正文。任务说明里要有一行 agent-autoloop，结果才会回到这里。
+        </p>
+      ) : null}
+      {(run.status === "cancelled" || run.status === "canceled" || run.outcome === "cancelled" || run.outcome === "canceled") && !hasOutput && !showCards && !showFallback ? (
+        <p className="dim" style={{ margin: 0 }}>
+          这次运行已停止，没有留下正文。
         </p>
       ) : null}
     </section>
   );
 }
 
-function EventModal({ onClose }: { onClose: () => void }) {
+function EventModal({
+  advanced,
+  onToggleAdvanced,
+  onClose,
+}: {
+  advanced: boolean;
+  onToggleAdvanced: () => void;
+  onClose: () => void;
+}) {
   const { toast, refresh } = useHub();
   const [type, setType] = useState("test.ping");
   const [source, setSource] = useState("web");
+  const [content, setContent] = useState("hello from AutoLoop Studio");
   const [lane, setLane] = useState("");
   const [dedupeKey, setDedupeKey] = useState("");
   const [hops, setHops] = useState("");
-  const [payloadText, setPayloadText] = useState("{\n  \"message\": \"hello from AutoLoop Studio\"\n}");
+  const [payloadText, setPayloadText] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   const submit = async () => {
     let payload: unknown = undefined;
-    if (payloadText.trim()) {
+    if (advanced && payloadText.trim()) {
       try {
         payload = JSON.parse(payloadText) as unknown;
       } catch {
-        toast({ kind: "error", title: "payload 不是合法 JSON" });
+        toast({ kind: "error", title: "内容不是合法 JSON" });
         return;
       }
+    } else if (content.trim()) {
+      payload = { message: content.trim() };
     }
     const hopsNum = hops.trim() ? Number(hops) : undefined;
-    if (hops.trim() && (!Number.isFinite(hopsNum) || (hopsNum ?? 0) < 0)) {
-      toast({ kind: "error", title: "hops 必须是非负数字" });
+    if (advanced && hops.trim() && (!Number.isFinite(hopsNum) || (hopsNum ?? 0) < 0)) {
+      toast({ kind: "error", title: "跳数必须是非负数字" });
       return;
     }
     const body: PostEventBody = {
       type: type.trim(),
       source: source.trim(),
     };
-    if (lane.trim()) body.lane = lane.trim();
+    if (advanced && lane.trim()) body.lane = lane.trim();
     if (payload !== undefined) body.payload = payload;
-    if (dedupeKey.trim()) body.dedupeKey = dedupeKey.trim();
-    if (typeof hopsNum === "number") body.hops = hopsNum;
+    if (advanced && dedupeKey.trim()) body.dedupeKey = dedupeKey.trim();
+    if (advanced && typeof hopsNum === "number") body.hops = hopsNum;
     if (!body.type || !body.source) {
-      toast({ kind: "error", title: "type 与 source 为必填" });
+      toast({ kind: "error", title: "请填写事件类型和来源" });
       return;
     }
     setSubmitting(true);
@@ -480,25 +554,35 @@ function EventModal({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="发送测试事件" onClose={onClose}>
       <div className="form-grid">
-        <Field label="type">
+        <Field label="事件类型">
           <input value={type} onChange={(event) => setType(event.target.value)} />
         </Field>
-        <Field label="source">
+        <Field label="来源">
           <input value={source} onChange={(event) => setSource(event.target.value)} />
         </Field>
-        <Field label="lane（可选）">
-          <input value={lane} onChange={(event) => setLane(event.target.value)} />
-        </Field>
-        <Field label="dedupeKey（可选）">
-          <input value={dedupeKey} onChange={(event) => setDedupeKey(event.target.value)} />
-        </Field>
-        <Field label="hops（可选）">
-          <input type="number" min={0} value={hops} onChange={(event) => setHops(event.target.value)} />
-        </Field>
-        <Field label="payload JSON（可选）" className="span-2">
-          <textarea className="json-view" style={{ minHeight: 160 }} value={payloadText} onChange={(event) => setPayloadText(event.target.value)} />
+        <Field label="内容" className="span-2">
+          <textarea style={{ minHeight: 96 }} value={content} onChange={(event) => setContent(event.target.value)} />
         </Field>
       </div>
+      <button className="btn sm" type="button" onClick={onToggleAdvanced}>
+        {advanced ? "收起高级" : "高级"}
+      </button>
+      {advanced ? (
+        <div className="form-grid" style={{ marginTop: 12 }}>
+          <Field label="车道（可选）">
+            <input value={lane} onChange={(event) => setLane(event.target.value)} />
+          </Field>
+          <Field label="去重键（可选）">
+            <input value={dedupeKey} onChange={(event) => setDedupeKey(event.target.value)} />
+          </Field>
+          <Field label="跳数（可选）">
+            <input type="number" min={0} value={hops} onChange={(event) => setHops(event.target.value)} />
+          </Field>
+          <Field label="JSON 内容（填写后覆盖上面的内容）" className="span-2">
+            <textarea className="json-view" style={{ minHeight: 120 }} value={payloadText} onChange={(event) => setPayloadText(event.target.value)} />
+          </Field>
+        </div>
+      ) : null}
       <div className="toolbar" style={{ justifyContent: "flex-end", marginBottom: 0 }}>
         <button className="btn ghost" onClick={onClose}>
           <X size={14} />
