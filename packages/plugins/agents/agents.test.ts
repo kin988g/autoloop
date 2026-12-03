@@ -200,6 +200,7 @@ describe("codex adapter", () => {
     assert.equal(edit.bin, "C:\\Users\\kwang2\\AppData\\Roaming\\npm\\codex.cmd");
     assert.deepEqual(edit.args, [
       "exec",
+      "--skip-git-repo-check",
       "--sandbox",
       "workspace-write",
       "-c",
@@ -216,6 +217,7 @@ describe("codex adapter", () => {
     );
     assert.deepEqual(resumed.args, [
       "exec",
+      "--skip-git-repo-check",
       "resume",
       "thr_123",
       "--sandbox",
@@ -227,7 +229,7 @@ describe("codex adapter", () => {
     ]);
 
     const plan = adapter.buildCommand(job({}, { access: "plan" }), prompt, contextPath);
-    assert.deepEqual(plan.args, ["exec", "--sandbox", "read-only", "--json", prompt]);
+    assert.deepEqual(plan.args, ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "--json", prompt]);
 
     const bypass = adapter.buildCommand(
       job({}, { access: "bypassPermissions" }),
@@ -236,6 +238,7 @@ describe("codex adapter", () => {
     );
     assert.deepEqual(bypass.args, [
       "exec",
+      "--skip-git-repo-check",
       "--dangerously-bypass-approvals-and-sandbox",
       "--json",
       prompt,
