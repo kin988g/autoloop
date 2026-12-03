@@ -25,7 +25,7 @@ export interface RuleTrigger {
 }
 
 export interface RuleAgent {
-  adapter: AgentAdapter;
+  adapter: AgentAdapter | "";
   cwd: string;
   access: AgentAccess;
   prompt: string;
@@ -304,8 +304,8 @@ export function emptyRule(overrides: Partial<Rule> = {}): Rule {
     description: "",
     trigger: { type: "manual", timezone: "Asia/Shanghai" },
     agent: {
-      adapter: "claude",
-      cwd: ".",
+      adapter: "",
+      cwd: "",
       access: "plan",
       prompt: "",
       timeoutMinutes: 180,

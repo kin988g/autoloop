@@ -89,6 +89,7 @@ export function Layout({ children }: { children: ReactNode }) {
                   <button
                     key={item.id}
                     className={`nav-btn${page === item.id ? " active" : ""}`}
+                    aria-current={page === item.id ? "page" : undefined}
                     onClick={() => {
                       setPage(item.id);
                       setSidebarOpen(false);
@@ -134,7 +135,7 @@ export function Layout({ children }: { children: ReactNode }) {
               待审批 <strong>{openCards}</strong>
             </span>
             <span className="pill">
-              进行中 Runs <strong>{activeRuns}</strong>
+              进行中 <strong>{activeRuns}</strong>
             </span>
             <span className="pill dim">
               更新 <RelativeTime ts={lastUpdatedAt} />
@@ -145,21 +146,21 @@ export function Layout({ children }: { children: ReactNode }) {
               <Settings size={15} strokeWidth={1.75} />
               连接设置
             </button>
-            <button className="btn primary" onClick={() => void refresh()} disabled={refreshing}>
+            <button className="btn" onClick={() => void refresh()} disabled={refreshing}>
               <RefreshCw size={15} strokeWidth={1.75} className={refreshing ? "spin" : undefined} />
               刷新
             </button>
           </div>
         </header>
         {!online ? (
-          <div className="page" style={{ paddingBottom: 0 }}>
+          <div className="page">
             <div className="banner">
               无法连接 Hub（默认 127.0.0.1:3350）。请确认服务已启动，或在右上角调整连接设置。
               {lastError ? <span className="dim">（{lastError}）</span> : null}
             </div>
           </div>
         ) : null}
-        {children}
+        <div hidden={!online}>{children}</div>
       </div>
       <HubSettings />
       <Toasts />

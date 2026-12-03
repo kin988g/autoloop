@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Bot, Cloud, Save, Sparkles, SquareTerminal, WandSparkles } from "lucide-react";
 import { useConfigDraft } from "../hooks/useConfigDraft";
+import { accessLabel } from "../format";
 import { AGENT_ACCESS, type AppConfig } from "../types";
 import { Field, SaveBar, Toggle } from "../components/ui";
 import { agentHelp } from "../fieldHelp";
@@ -28,7 +29,7 @@ export function AgentsPage() {
       <div className="page-header">
         <div>
           <h2>Agent 与参数</h2>
-          <p>配置 Claude / Codex / Cursor / Command / 豆包 适配器，以及 Hub 与 Worker 运行参数。</p>
+          <p>选择这台机器上能跑的程序，并设置 Worker 一次跑几条。</p>
         </div>
         <div className="page-header-actions">
           {dirty ? (
@@ -50,20 +51,20 @@ export function AgentsPage() {
         <AgentCard
           tone="claude"
           title="Claude"
-          subtitle="Anthropic Claude CLI 适配器"
+          subtitle="本机 Claude 程序"
           icon={<WandSparkles size={16} strokeWidth={1.75} />}
           enabled={claude.enabled}
           onToggle={(enabled) => patchAgents({ claude: { ...claude, enabled } })}
           help={agentHelp.claudeEnabled}
         >
-          <Field label="Claude bin（可选）" help={agentHelp.claudeBin}>
+          <Field label="程序" help={agentHelp.claudeBin}>
             <input
               value={claude.bin ?? ""}
               placeholder="claude"
               onChange={(event) => patchAgents({ claude: { ...claude, bin: event.target.value || undefined } })}
             />
           </Field>
-          <Field label="Claude defaultAccess" help={agentHelp.claudeAccess}>
+          <Field label="默认权限" help={agentHelp.claudeAccess}>
             <select
               value={claude.defaultAccess ?? ""}
               onChange={(event) => patchAgents({ claude: { ...claude, defaultAccess: event.target.value || undefined } })}
@@ -71,7 +72,7 @@ export function AgentsPage() {
               <option value="">（未指定）</option>
               {AGENT_ACCESS.map((access) => (
                 <option key={access} value={access}>
-                  {access}
+                  {accessLabel(access)}
                 </option>
               ))}
             </select>
@@ -81,13 +82,13 @@ export function AgentsPage() {
         <AgentCard
           tone="codex"
           title="Codex"
-          subtitle="OpenAI Codex CLI 适配器"
+          subtitle="本机 Codex 程序"
           icon={<Sparkles size={16} strokeWidth={1.75} />}
           enabled={codex.enabled}
           onToggle={(enabled) => patchAgents({ codex: { ...codex, enabled } })}
           help={agentHelp.codexEnabled}
         >
-          <Field label="Codex bin（可选）" className="span-2" help={agentHelp.codexBin}>
+          <Field label="程序" className="span-2" help={agentHelp.codexBin}>
             <input
               value={codex.bin ?? ""}
               placeholder="codex"
@@ -99,13 +100,13 @@ export function AgentsPage() {
         <AgentCard
           tone="cursor"
           title="Cursor"
-          subtitle="本机 Cursor Agent CLI"
+          subtitle="本机 Cursor 程序"
           icon={<Bot size={16} strokeWidth={1.75} />}
           enabled={cursor.enabled}
           onToggle={(enabled) => patchAgents({ cursor: { ...cursor, enabled } })}
           help={agentHelp.cursorEnabled}
         >
-          <Field label="Cursor bin（可选）" className="span-2" help={agentHelp.cursorBin}>
+          <Field label="程序" className="span-2" help={agentHelp.cursorBin}>
             <input
               value={cursor.bin ?? ""}
               placeholder="agent"
@@ -116,8 +117,8 @@ export function AgentsPage() {
 
         <AgentCard
           tone="doubao"
-          title="豆包 / Doubao"
-          subtitle="火山方舟 OpenAI 兼容 API"
+          title="豆包"
+          subtitle="火山方舟接口"
           icon={<Cloud size={16} strokeWidth={1.75} />}
           enabled={doubao.enabled}
           onToggle={(enabled) => patchAgents({ doubao: { ...doubao, enabled } })}
@@ -157,76 +158,36 @@ export function AgentsPage() {
 
         <AgentCard
           tone="command"
-          title="Command"
-          subtitle="本地命令行适配器"
+          title="命令"
+          subtitle="直接跑本机命令"
           icon={<SquareTerminal size={16} strokeWidth={1.75} />}
           enabled={command.enabled}
           onToggle={(enabled) => patchAgents({ command: { enabled } })}
           help={agentHelp.commandEnabled}
         >
           <p className="muted" style={{ margin: "0 0 8px" }}>
-            启用后，规则可将 adapter 设为 command，直接执行本机命令并把 {"{prompt}"} 替换为规则指令。
+            启用后，规则可以选择「命令」，直接执行本机命令，并把 {"{prompt}"} 换成任务说明。
           </p>
         </AgentCard>
       </div>
 
-      <section className="panel">
-        <h3>Hub</h3>
-        <div className="form-grid">
-          <Field label="host" help={agentHelp.hubHost}>
-            <input
-              value={draft.hub.host}
-              onChange={(event) => setDraft((current) => ({ ...current, hub: { ...current.hub, host: event.target.value } }))}
-            />
-          </Field>
-          <Field label="port" help={agentHelp.hubPort}>
-            <input
-              type="number"
-              min={1}
-              max={65535}
-              value={draft.hub.port}
-              onChange={(event) =>
-                setDraft((current) => ({ ...current, hub: { ...current.hub, port: Number(event.target.value) || current.hub.port } }))
-              }
-            />
-          </Field>
-          <Field label="publicUrl（可选，卡片外链）" help={agentHelp.hubPublicUrl}>
-            <input
-              type="url"
-              value={draft.hub.publicUrl ?? ""}
-              placeholder="https://example.local"
-              onChange={(event) =>
-                setDraft((current) => ({ ...current, hub: { ...current.hub, publicUrl: event.target.value || undefined } }))
-              }
-            />
-          </Field>
-          <Field label="timezone" help={agentHelp.hubTimezone}>
-            <input
-              value={draft.hub.timezone}
-              placeholder="Asia/Shanghai"
-              onChange={(event) => setDraft((current) => ({ ...current, hub: { ...current.hub, timezone: event.target.value } }))}
-            />
-          </Field>
-        </div>
-      </section>
-
-      <section className="panel">
+      <section className="panel" id="worker">
         <h3>Worker</h3>
         <div className="form-grid">
           <Field label="启用" help={agentHelp.workerEnabled}>
             <Toggle
               checked={draft.worker.enabled}
               onChange={(enabled) => setDraft((current) => ({ ...current, worker: { ...current.worker, enabled } }))}
-              label="enabled"
+              label="已启用"
             />
           </Field>
-          <Field label="name" help={agentHelp.workerName}>
+          <Field label="名称" help={agentHelp.workerName}>
             <input
               value={draft.worker.name}
               onChange={(event) => setDraft((current) => ({ ...current, worker: { ...current.worker, name: event.target.value } }))}
             />
           </Field>
-          <Field label="capacity" hint="默认 2" help={agentHelp.workerCapacity}>
+          <Field label="同时最多跑几条" hint="默认 2" help={agentHelp.workerCapacity}>
             <input
               type="number"
               min={1}
@@ -239,7 +200,7 @@ export function AgentsPage() {
               }
             />
           </Field>
-          <Field label="pollTimeoutMs" hint="默认 30000" help={agentHelp.workerPoll}>
+          <Field label="没有任务时等待（毫秒）" hint="默认 30000" help={agentHelp.workerPoll}>
             <input
               type="number"
               min={0}
@@ -254,6 +215,46 @@ export function AgentsPage() {
           </Field>
         </div>
       </section>
+
+      <details className="panel" style={{ marginTop: 16 }}>
+        <summary>高级：Hub 地址</summary>
+        <div className="form-grid">
+          <Field label="主机" help={agentHelp.hubHost}>
+            <input
+              value={draft.hub.host}
+              onChange={(event) => setDraft((current) => ({ ...current, hub: { ...current.hub, host: event.target.value } }))}
+            />
+          </Field>
+          <Field label="端口" help={agentHelp.hubPort}>
+            <input
+              type="number"
+              min={1}
+              max={65535}
+              value={draft.hub.port}
+              onChange={(event) =>
+                setDraft((current) => ({ ...current, hub: { ...current.hub, port: Number(event.target.value) || current.hub.port } }))
+              }
+            />
+          </Field>
+          <Field label="对外地址（可选）" help={agentHelp.hubPublicUrl}>
+            <input
+              type="url"
+              value={draft.hub.publicUrl ?? ""}
+              placeholder="https://example.local"
+              onChange={(event) =>
+                setDraft((current) => ({ ...current, hub: { ...current.hub, publicUrl: event.target.value || undefined } }))
+              }
+            />
+          </Field>
+          <Field label="时区" help={agentHelp.hubTimezone}>
+            <input
+              value={draft.hub.timezone}
+              placeholder="Asia/Shanghai"
+              onChange={(event) => setDraft((current) => ({ ...current, hub: { ...current.hub, timezone: event.target.value } }))}
+            />
+          </Field>
+        </div>
+      </details>
 
       <SaveBar dirty={dirty} onReset={reset} onSave={() => void save()} saveLabel="保存配置" />
     </div>

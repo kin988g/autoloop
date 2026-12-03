@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Cloud, Github, Globe, Monitor, Radio, Save } from "lucide-react";
 import { api } from "../api";
+import { useHub } from "../context";
 import { useConfigDraft } from "../hooks/useConfigDraft";
 import { presetLabel } from "../format";
 import { WEBHOOK_PRESETS, type SecretKey } from "../types";
@@ -8,6 +9,7 @@ import { Field, SaveBar, Toggle } from "../components/ui";
 import { channelHelp } from "../fieldHelp";
 
 export function ChannelsPage() {
+  const { config: savedConfig } = useHub();
   const { draft, dirty, setDraft, reset, save } = useConfigDraft();
   const [secrets, setSecrets] = useState<SecretKey[]>([]);
 
@@ -29,7 +31,7 @@ export function ChannelsPage() {
       <div className="page-header">
         <div>
           <h2>通道与来源</h2>
-          <p>管理通知通道（web / desktop / 飞书 / webhook）以及 GitHub / GitLab 来源。密钥字段可从已配置 secrets 中选择。</p>
+          <p>结果发到网页、桌面、飞书或外部地址。GitHub 和 GitLab 可以触发规则。关掉的通道不显示密钥栏。</p>
         </div>
         <div className="page-header-actions">
           {dirty ? (
@@ -48,7 +50,7 @@ export function ChannelsPage() {
       </div>
 
       <section className="panel">
-        <h3>通道 channels</h3>
+        <h3>通道</h3>
         <div className="channel-list">
           <div className="channel-row-head">
             <div className="agent-card-title">
@@ -68,8 +70,8 @@ export function ChannelsPage() {
                   channels: { ...current.channels, web: { enabled } },
                 }))
               }
-              ariaLabel="启用 web"
-              label="启用 web"
+              ariaLabel="启用网页"
+              label="启用网页"
               help={channelHelp.web}
             />
           </div>
@@ -92,8 +94,8 @@ export function ChannelsPage() {
                   channels: { ...current.channels, desktop: { enabled } },
                 }))
               }
-              ariaLabel="启用 desktop"
-              label="启用 desktop"
+              ariaLabel="启用桌面"
+              label="启用桌面"
               help={channelHelp.desktop}
             />
           </div>
@@ -103,21 +105,30 @@ export function ChannelsPage() {
       <section className="panel">
         <ChannelHead
           tone="feishu"
-          title="飞书 feishu"
-          subtitle="通过飞书机器人 Webhook 推送卡片"
+          title="飞书"
+          subtitle="通过飞书机器人推送卡片"
           icon={<Cloud size={16} strokeWidth={1.75} />}
           enabled={feishu.enabled}
           onToggle={(enabled) =>
-            setDraft((current) => ({
-              ...current,
-              channels: { ...current.channels, feishu: { ...feishu, enabled } },
-            }))
+            setDraft((current) => {
+              const next = { ...feishu, enabled };
+              const pristine =
+                !enabled &&
+                !savedConfig.channels.feishu &&
+                !next.webhookUrlSecret &&
+                !next.appId &&
+                !next.appSecretKey;
+              const channels = { ...current.channels };
+              if (pristine) delete channels.feishu;
+              else channels.feishu = next;
+              return { ...current, channels };
+            })
           }
-          label="启用飞书通道"
+          label="启用飞书"
           help={channelHelp.feishuEnabled}
         />
-        <div className="form-grid">
-          <Field label="webhookUrlSecret（密钥名）" help={channelHelp.feishuWebhook}>
+        {feishu.enabled ? <div className="form-grid">
+          <Field label="机器人地址的密钥名" help={channelHelp.feishuWebhook}>
             <SecretNameInput
               value={feishu.webhookUrlSecret ?? ""}
               secrets={secretNames}
@@ -129,7 +140,7 @@ export function ChannelsPage() {
               }
             />
           </Field>
-          <Field label="appId（可选）" help={channelHelp.feishuAppId}>
+          <Field label="应用 ID（可选）" help={channelHelp.feishuAppId}>
             <input
               value={feishu.appId ?? ""}
               onChange={(event) =>
@@ -140,7 +151,7 @@ export function ChannelsPage() {
               }
             />
           </Field>
-          <Field label="appSecretKey（密钥名）" className="span-2" help={channelHelp.feishuAppSecret}>
+          <Field label="应用密钥名" className="span-2" help={channelHelp.feishuAppSecret}>
             <SecretNameInput
               value={feishu.appSecretKey ?? ""}
               secrets={secretNames}
@@ -152,7 +163,7 @@ export function ChannelsPage() {
               }
             />
           </Field>
-        </div>
+        </div> : null}
       </section>
 
       <section className="panel">
@@ -163,16 +174,20 @@ export function ChannelsPage() {
           icon={<Radio size={16} strokeWidth={1.75} />}
           enabled={webhook.enabled}
           onToggle={(enabled) =>
-            setDraft((current) => ({
-              ...current,
-              channels: { ...current.channels, webhook: { ...webhook, enabled } },
-            }))
+            setDraft((current) => {
+              const next = { ...webhook, enabled };
+              const pristine = !enabled && !savedConfig.channels.webhook && !next.urlSecret && !next.preset;
+              const channels = { ...current.channels };
+              if (pristine) delete channels.webhook;
+              else channels.webhook = next;
+              return { ...current, channels };
+            })
           }
-          label="启用 webhook"
+          label="启用外部通知"
           help={channelHelp.webhookEnabled}
         />
-        <div className="form-grid">
-          <Field label="preset" help={channelHelp.webhookPreset}>
+        {webhook.enabled ? <div className="form-grid">
+          <Field label="通知格式" help={channelHelp.webhookPreset}>
             <select
               value={webhook.preset ?? "custom"}
               onChange={(event) =>
@@ -192,7 +207,7 @@ export function ChannelsPage() {
               ))}
             </select>
           </Field>
-          <Field label="urlSecret（密钥名）" help={channelHelp.webhookUrl}>
+          <Field label="地址的密钥名" help={channelHelp.webhookUrl}>
             <SecretNameInput
               value={webhook.urlSecret ?? ""}
               secrets={secretNames}
@@ -204,11 +219,11 @@ export function ChannelsPage() {
               }
             />
           </Field>
-        </div>
+        </div> : null}
       </section>
 
       <section className="panel">
-        <h3>来源 sources</h3>
+        <h3>来源</h3>
         <div className="channel-list">
           <div>
             <ChannelHead
@@ -218,15 +233,18 @@ export function ChannelsPage() {
               icon={<Github size={16} strokeWidth={1.75} />}
               enabled={github.enabled}
               onToggle={(enabled) =>
-                setDraft((current) => ({
-                  ...current,
-                  sources: { ...current.sources, github: { ...github, enabled } },
-                }))
+                setDraft((current) => {
+                  const next = { ...github, enabled };
+                  const sources = { ...current.sources };
+                  if (!enabled && !savedConfig.sources.github && !next.webhookSecretKey) delete sources.github;
+                  else sources.github = next;
+                  return { ...current, sources };
+                })
               }
               label="启用 GitHub"
               help={channelHelp.githubEnabled}
             />
-            <Field label="webhookSecretKey（密钥名）" help={channelHelp.githubSecret}>
+            {github.enabled ? <Field label="签名密钥名" help={channelHelp.githubSecret}>
               <SecretNameInput
                 value={github.webhookSecretKey ?? ""}
                 secrets={secretNames}
@@ -237,7 +255,7 @@ export function ChannelsPage() {
                   }))
                 }
               />
-            </Field>
+            </Field> : null}
           </div>
           <div>
             <ChannelHead
@@ -247,15 +265,18 @@ export function ChannelsPage() {
               icon={<GitlabMark />}
               enabled={gitlab.enabled}
               onToggle={(enabled) =>
-                setDraft((current) => ({
-                  ...current,
-                  sources: { ...current.sources, gitlab: { ...gitlab, enabled } },
-                }))
+                setDraft((current) => {
+                  const next = { ...gitlab, enabled };
+                  const sources = { ...current.sources };
+                  if (!enabled && !savedConfig.sources.gitlab && !next.webhookSecretKey) delete sources.gitlab;
+                  else sources.gitlab = next;
+                  return { ...current, sources };
+                })
               }
               label="启用 GitLab"
               help={channelHelp.gitlabEnabled}
             />
-            <Field label="webhookSecretKey（密钥名）" help={channelHelp.gitlabSecret}>
+            {gitlab.enabled ? <Field label="签名密钥名" help={channelHelp.gitlabSecret}>
               <SecretNameInput
                 value={gitlab.webhookSecretKey ?? ""}
                 secrets={secretNames}
@@ -266,7 +287,7 @@ export function ChannelsPage() {
                   }))
                 }
               />
-            </Field>
+            </Field> : null}
           </div>
         </div>
       </section>

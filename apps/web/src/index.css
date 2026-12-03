@@ -1046,6 +1046,46 @@ input:focus, textarea:focus, select:focus {
   font-family: var(--font);
   font-size: 12px;
 }
+.lead-run h3 {
+  font-size: 22px;
+  letter-spacing: -0.02em;
+}
+.lead-body {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+.result-link {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.result-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.result-lead {
+  max-width: 420px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+}
+details.panel {
+  padding: 16px 18px;
+}
+details.panel summary {
+  cursor: pointer;
+  font-weight: 600;
+}
 
 .toasts {
   position: fixed;

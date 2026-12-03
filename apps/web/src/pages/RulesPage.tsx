@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { Copy, Pause, Play, Plus, Save, Trash2 } from "lucide-react";
+import { Plus, Save, Trash2 } from "lucide-react";
 import { api, ApiError } from "../api";
 import { useHub } from "../context";
-import { adapterLabel, triggerLabel } from "../format";
+import { accessLabel, adapterLabel, triggerLabel } from "../format";
 import {
   AGENT_ACCESS,
   AGENT_ADAPTERS,
@@ -13,19 +13,20 @@ import {
   type Rule,
   type TriggerType,
 } from "../types";
-import { Empty, Field, HelpTip, SaveBar, StatusChip, Toggle } from "../components/ui";
+import { ConfirmDialog, Empty, Field, HelpTip, SaveBar, StatusChip, Toggle } from "../components/ui";
 import { ruleChannelHelp, ruleHelp, triggerOverview } from "../fieldHelp";
 
 export function RulesPage() {
-  const { rules: serverRules, toast, refresh, applyStateRules } = useHub();
+  const { rules: serverRules, config, toast, refresh, applyStateRules, openRun } = useHub();
   const [drafts, setDrafts] = useState<Rule[]>(() => cloneRules(serverRules));
   const [selectedName, setSelectedName] = useState<string | null>(serverRules[0]?.name ?? null);
-  const [jsonMode, setJsonMode] = useState(false);
   const [jsonText, setJsonText] = useState("");
   const [jsonError, setJsonError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [query, setQuery] = useState("");
   const [baseline, setBaseline] = useState(() => JSON.stringify(serverRules));
+  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+  const [pendingRun, setPendingRun] = useState<string | null>(null);
 
   useEffect(() => {
     const next = JSON.stringify(serverRules);
@@ -40,6 +41,16 @@ export function RulesPage() {
   }, [serverRules, baseline, drafts, selectedName]);
 
   const dirty = JSON.stringify(drafts) !== baseline;
+
+  useEffect(() => {
+    if (!dirty) return;
+    const onLeave = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onLeave);
+    return () => window.removeEventListener("beforeunload", onLeave);
+  }, [dirty]);
   const selected = drafts.find((rule) => rule.name === selectedName) ?? null;
   const visible = drafts.filter((rule) => {
     const q = query.trim().toLowerCase();
@@ -74,13 +85,16 @@ export function RulesPage() {
       }
       if (rule.trigger.type === "webhook" && !rule.trigger.source?.trim()) return `${name}: webhook 需要填写 source`;
       if (rule.trigger.type === "event" && !rule.trigger.eventType?.trim()) return `${name}: event 需要填写 eventType`;
-      if (!rule.agent?.cwd?.trim()) return `${name}: 工作目录 cwd 不能为空`;
-      if (!rule.agent?.prompt?.trim()) return `${name}: prompt 不能为空`;
+      if (!rule.agent?.adapter) return `${name}: 请选择执行器`;
+      const agentConfig = config.agents[rule.agent.adapter];
+      if (!agentConfig?.enabled) return `${name}: 执行器「${adapterLabel(rule.agent.adapter)}」未启用。到「Agent 与参数」打开它。`;
+      if (!rule.agent?.cwd?.trim()) return `${name}: 请填写工作目录`;
+      if (!rule.agent?.prompt?.trim()) return `${name}: 请填写任务说明`;
       if (rule.agent.adapter === "command" && (!rule.agent.command || rule.agent.command.length === 0)) {
-        return `${name}: command 适配器需要至少一条命令参数`;
+        return `${name}: 命令执行器需要至少一条参数`;
       }
       if (rule.agent.timeoutMinutes !== undefined && rule.agent.timeoutMinutes <= 0) {
-        return `${name}: timeoutMinutes 必须大于 0`;
+        return `${name}: 超时必须大于 0`;
       }
     }
     return null;
@@ -96,10 +110,16 @@ export function RulesPage() {
     try {
       const result = await api.putRules(list);
       const saved = result.rules.length > 0 ? result.rules : list;
+      const previous = JSON.parse(baseline) as Rule[];
+      const removed = previous.filter((rule) => !saved.some((item) => item.name === rule.name)).map((rule) => rule.name);
       setDrafts(cloneRules(saved));
       setBaseline(JSON.stringify(saved));
       applyStateRules(saved);
-      toast({ kind: "ok", title: "规则已保存", detail: `共 ${saved.length} 条` });
+      toast({
+        kind: "ok",
+        title: "规则已保存",
+        detail: removed.length > 0 ? `已去掉 ${removed.join("、")}` : `共 ${saved.length} 条`,
+      });
       await refresh();
     } catch (error) {
       toast({ kind: "error", title: "保存失败", detail: error instanceof ApiError ? error.message : "未知错误" });
@@ -119,7 +139,6 @@ export function RulesPage() {
     const next = emptyRule({ name });
     setDrafts((prev) => [...prev, next]);
     setSelectedName(name);
-    setJsonMode(false);
   };
 
   const duplicate = (rule: Rule) => {
@@ -154,7 +173,6 @@ export function RulesPage() {
       if (error) throw new Error(error);
       setDrafts(rules);
       setJsonError(null);
-      setJsonMode(false);
       if (selectedName && !rules.some((rule) => rule.name === selectedName)) {
         setSelectedName(rules[0]?.name ?? null);
       }
@@ -166,13 +184,20 @@ export function RulesPage() {
   const openJson = () => {
     setJsonText(JSON.stringify({ rules: drafts }, null, 2));
     setJsonError(null);
-    setJsonMode(true);
   };
 
   const resetDrafts = () => {
     setDrafts(cloneRules(serverRules));
     setBaseline(JSON.stringify(serverRules));
-    setJsonMode(false);
+  };
+
+  const requestRun = (name: string) => {
+    const rule = drafts.find((item) => item.name === name);
+    if (rule?.agent.access === "bypassPermissions") {
+      setPendingRun(name);
+      return;
+    }
+    void quickAction("run", name);
   };
 
   const quickAction = async (kind: "pause" | "resume" | "run", name: string) => {
@@ -185,8 +210,12 @@ export function RulesPage() {
         kind === "pause" ? await api.pauseRule(name) : kind === "resume" ? await api.resumeRule(name) : await api.runRule(name);
       toast({
         kind: "ok",
-        title: kind === "pause" ? "已暂停" : kind === "resume" ? "已恢复" : "已触发运行",
-        detail: result.runId ? `runId=${result.runId}` : name,
+        title: kind === "pause" ? "已暂停，下一次调度不会再跑" : kind === "resume" ? "已继续定时" : "已开始运行",
+        detail: name,
+        action:
+          kind === "run" && result.runId
+            ? { label: "查看这次运行", onClick: () => openRun(result.runId as string) }
+            : undefined,
       });
       await refresh();
     } catch (error) {
@@ -199,7 +228,7 @@ export function RulesPage() {
       <div className="page-header">
         <div>
           <h2>规则编辑</h2>
-          <p>可视化编辑 rules.json。保存时将完整提交 `PUT /v1/rules`。</p>
+          <p>规定何时跑、交给哪个 Agent、结果发到哪里。改完要点保存。</p>
         </div>
         <div className="page-header-actions">
           {dirty ? (
@@ -207,9 +236,6 @@ export function RulesPage() {
               <span className="dirty-dot" /> 有未保存更改
             </span>
           ) : null}
-          <button className="btn" onClick={() => (jsonMode ? setJsonMode(false) : openJson())}>
-            {jsonMode ? "返回表单" : "JSON 视图"}
-          </button>
           <button className="btn" disabled={!dirty} onClick={resetDrafts}>
             重置
           </button>
@@ -220,20 +246,7 @@ export function RulesPage() {
         </div>
       </div>
 
-      {jsonMode ? (
-        <section className="panel">
-          <Field label="rules.json" hint="保存前会在客户端校验。" help={ruleHelp.json}>
-            <textarea className="json-view" value={jsonText} onChange={(event) => setJsonText(event.target.value)} />
-          </Field>
-          {jsonError ? <div className="banner">{jsonError}</div> : null}
-          <div className="toolbar" style={{ marginBottom: 0, justifyContent: "flex-end" }}>
-            <button className="btn" onClick={applyJson}>
-              应用 JSON 到表单
-            </button>
-          </div>
-        </section>
-      ) : (
-        <div className="master-detail">
+      <div className="master-detail">
           <section className="panel">
             <div className="toolbar">
               <input placeholder="搜索规则…" value={query} onChange={(event) => setQuery(event.target.value)} />
@@ -243,7 +256,16 @@ export function RulesPage() {
               </button>
             </div>
             {visible.length === 0 ? (
-              <Empty>还没有规则，点击「新增」创建第一条。</Empty>
+              drafts.length === 0 ? (
+                <Empty>还没有规则。点击「新增」写第一条。</Empty>
+              ) : (
+                <Empty>
+                  没有符合「{query.trim()}」的规则。
+                  <button className="btn sm" type="button" style={{ marginLeft: 8 }} onClick={() => setQuery("")}>
+                    清除搜索
+                  </button>
+                </Empty>
+              )
             ) : (
               <div className="rule-list">
                 {visible.map((rule) => (
@@ -263,24 +285,23 @@ export function RulesPage() {
                         <StatusChip status={rule.enabled ? "enabled" : "disabled"} />
                         {rule.paused ? <StatusChip status="paused" /> : null}
                       </div>
-                      <div style={{ display: "flex", gap: 4 }} onClick={(event) => event.stopPropagation()}>
-                        {rule.paused ? (
-                          <button className="btn icon sm" title="恢复" onClick={() => void quickAction("resume", rule.name)}>
-                            <Play size={13} strokeWidth={1.75} />
-                          </button>
-                        ) : (
-                          <button className="btn icon sm" title="暂停" onClick={() => void quickAction("pause", rule.name)}>
-                            <Pause size={13} strokeWidth={1.75} />
-                          </button>
-                        )}
-                        <button className="btn icon sm" title="立即运行" onClick={() => void quickAction("run", rule.name)}>
-                          <Play size={13} strokeWidth={1.75} />
+                      <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }} onClick={(event) => event.stopPropagation()}>
+                        <button
+                          className="btn sm"
+                          type="button"
+                          title={rule.paused ? "恢复后，下一次到点会再跑" : "下一次调度才生效"}
+                          onClick={() => void quickAction(rule.paused ? "resume" : "pause", rule.name)}
+                        >
+                          {rule.paused ? "继续定时" : "暂停"}
                         </button>
-                        <button className="btn icon sm" title="复制" onClick={() => duplicate(rule)}>
-                          <Copy size={13} strokeWidth={1.75} />
+                        <button className="btn sm" type="button" onClick={() => requestRun(rule.name)}>
+                          现在运行
                         </button>
-                        <button className="btn icon sm danger" title="删除" onClick={() => remove(rule.name)}>
-                          <Trash2 size={13} strokeWidth={1.75} />
+                        <button className="btn sm" type="button" onClick={() => duplicate(rule)}>
+                          复制
+                        </button>
+                        <button className="btn sm danger" type="button" onClick={() => setPendingDelete(rule.name)}>
+                          删除
                         </button>
                       </div>
                     </div>
@@ -303,7 +324,51 @@ export function RulesPage() {
             )}
           </section>
         </div>
-      )}
+
+      <details
+        className="panel"
+        style={{ marginTop: 16 }}
+        onToggle={(event) => {
+          if ((event.currentTarget as HTMLDetailsElement).open) openJson();
+        }}
+      >
+        <summary>高级：用 JSON 编辑</summary>
+        <Field label="规则 JSON" hint="应用后仍要保存，才会写到 Hub。" help={ruleHelp.json}>
+          <textarea className="json-view" value={jsonText} onChange={(event) => setJsonText(event.target.value)} />
+        </Field>
+        {jsonError ? <div className="banner">{jsonError}</div> : null}
+        <div className="toolbar" style={{ marginBottom: 0, justifyContent: "flex-end" }}>
+          <button className="btn" type="button" onClick={applyJson}>
+            应用到表单
+          </button>
+        </div>
+      </details>
+
+      {pendingDelete ? (
+        <ConfirmDialog
+          title="删除规则"
+          body={`从草稿中去掉「${pendingDelete}」。保存后 Hub 里也会去掉。`}
+          confirmLabel="删除"
+          onClose={() => setPendingDelete(null)}
+          onConfirm={() => {
+            remove(pendingDelete);
+            setPendingDelete(null);
+          }}
+        />
+      ) : null}
+      {pendingRun ? (
+        <ConfirmDialog
+          title="跳过确认"
+          body={`「${pendingRun}」会按目录 ${drafts.find((rule) => rule.name === pendingRun)?.agent.cwd || "（未填写）"} 直接改文件。确认现在运行？`}
+          confirmLabel="现在运行"
+          onClose={() => setPendingRun(null)}
+          onConfirm={() => {
+            const name = pendingRun;
+            setPendingRun(null);
+            void quickAction("run", name);
+          }}
+        />
+      ) : null}
 
       <SaveBar dirty={dirty} onReset={resetDrafts} onSave={() => void save()} saving={saving} saveLabel="保存全部规则" />
     </div>
@@ -321,7 +386,9 @@ function RuleForm({
   onRename: (name: string) => void;
   onChange: (updater: (rule: Rule) => Rule) => void;
 }) {
+  const { config } = useHub();
   const [customChannel, setCustomChannel] = useState("");
+  const adapterEnabled = rule.agent.adapter ? config.agents[rule.agent.adapter]?.enabled === true : true;
   const nameClash = useMemo(() => {
     const name = rule.name.trim();
     return name.length > 0 && allNames.filter((item) => item === rule.name).length > 1;
@@ -352,16 +419,16 @@ function RuleForm({
       <div className="editor-section">
         <div className="section-title">基础信息</div>
         <div className="form-grid">
-          <Field label="名称 name" hint={nameClash ? "名称与其他规则冲突" : "保存后将作为 API 路径标识"} help={ruleHelp.name}>
+          <Field label="名称" error={nameClash ? "名称与其他规则冲突" : undefined} help={ruleHelp.name}>
             <input value={rule.name} onChange={(event) => onRename(event.target.value)} />
           </Field>
-          <Field label="车道字段 laneKey（可选）" help={ruleHelp.laneKey}>
+          <Field label="车道字段" help={ruleHelp.laneKey}>
             <input
               value={rule.laneKey ?? ""}
               onChange={(event) => onChange((current) => ({ ...current, laneKey: event.target.value || undefined }))}
             />
           </Field>
-          <Field label="描述 description" className="span-2" help={ruleHelp.description}>
+          <Field label="说明" className="span-2" help={ruleHelp.description}>
             <textarea
               style={{ minHeight: 64 }}
               value={rule.description ?? ""}
@@ -373,14 +440,8 @@ function RuleForm({
           <Toggle
             checked={rule.enabled}
             onChange={(enabled) => onChange((current) => ({ ...current, enabled }))}
-            label="启用 enabled"
+            label="启用"
             help={ruleHelp.enabled}
-          />
-          <Toggle
-            checked={Boolean(rule.paused)}
-            onChange={(paused) => onChange((current) => ({ ...current, paused }))}
-            label="暂停 paused"
-            help={ruleHelp.paused}
           />
         </div>
       </div>
@@ -443,7 +504,7 @@ function RuleForm({
             <Field label="eventType（可选）" help={ruleHelp.webhookEventType} helpWide>
               <input
                 value={rule.trigger.eventType ?? ""}
-                placeholder="issue.opened"
+                placeholder="issues.opened"
                 onChange={(event) =>
                   onChange((current) => ({ ...current, trigger: { ...current.trigger, eventType: event.target.value || undefined } }))
                 }
@@ -462,13 +523,17 @@ function RuleForm({
             />
           </Field>
         ) : null}
-        {rule.trigger.type === "manual" ? <p className="muted">手动规则只能通过「立即运行」或 API `POST /v1/rules/:name/run` 触发。</p> : null}
+        {rule.trigger.type === "manual" ? <p className="muted">只有点左侧「现在运行」才会跑。</p> : null}
       </div>
 
       <div className="editor-section">
         <div className="section-title">执行器</div>
         <div className="form-grid">
-          <Field label="adapter" help={ruleHelp.adapter}>
+          <Field
+            label="执行器"
+            help={ruleHelp.adapter}
+            error={adapterEnabled ? undefined : "这个执行器还没启用。到「Agent 与参数」打开它，才能保存。"}
+          >
             <select
               value={rule.agent.adapter}
               onChange={(event) =>
@@ -478,14 +543,20 @@ function RuleForm({
                 }))
               }
             >
+              <option value="">请选择执行器</option>
               {AGENT_ADAPTERS.map((adapter) => (
                 <option key={adapter} value={adapter}>
                   {adapterLabel(adapter)}
+                  {config.agents[adapter]?.enabled === true ? "" : "（未启用）"}
                 </option>
               ))}
             </select>
           </Field>
-          <Field label="access" help={ruleHelp.access}>
+          <Field
+            label="权限"
+            help={ruleHelp.access}
+            hint={rule.agent.access === "bypassPermissions" ? "无人值守会按这个目录直接改文件。" : undefined}
+          >
             <select
               value={rule.agent.access}
               onChange={(event) =>
@@ -497,18 +568,19 @@ function RuleForm({
             >
               {AGENT_ACCESS.map((access) => (
                 <option key={access} value={access}>
-                  {access}
+                  {accessLabel(access)}
                 </option>
               ))}
             </select>
           </Field>
-          <Field label="cwd" help={ruleHelp.cwd}>
+          <Field label="工作目录" help={ruleHelp.cwd}>
             <input
               value={rule.agent.cwd}
+              placeholder="E:\AIProj\autoloop-studio"
               onChange={(event) => onChange((current) => ({ ...current, agent: { ...current.agent, cwd: event.target.value } }))}
             />
           </Field>
-          <Field label="timeoutMinutes" hint="默认 180" help={ruleHelp.timeout}>
+          <Field label="超时（分钟）" hint="默认 180" help={ruleHelp.timeout}>
             <input
               type="number"
               min={1}
@@ -536,7 +608,13 @@ function RuleForm({
               }
             />
           </Field>
-          <Field label="prompt（受信任的任务指令）" className="span-2" help={ruleHelp.prompt} helpWide>
+          <Field
+            label="任务说明"
+            className="span-2"
+            help={ruleHelp.prompt}
+            helpWide
+            hint="结果要回到监控页，任务说明里保留一行 agent-autoloop。"
+          >
             <textarea
               className="prompt-editor mono"
               value={rule.agent.prompt}
@@ -644,6 +722,7 @@ function CommandEditor({ command, onChange }: { command: string[]; onChange: (co
             className="btn icon"
             type="button"
             onClick={() => onChange(list.filter((_, current) => current !== index))}
+            aria-label="删除此参数"
             disabled={list.length <= 1}
           >
             <Trash2 size={14} strokeWidth={1.75} />
