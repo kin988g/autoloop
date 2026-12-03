@@ -105,6 +105,7 @@ export function formatUptime(ms: number): string {
 export function statusLabel(status: string): string {
   const map: Record<string, string> = {
     open: "待处理",
+    awaiting_answer: "等待你答复",
     decided: "已决策",
     done: "已完成",
     closed: "已关闭",

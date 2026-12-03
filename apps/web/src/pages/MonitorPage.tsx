@@ -6,12 +6,13 @@ import { useHub } from "../context";
 import { formatDateTime, statusLabel, toMillis } from "../format";
 import { useLiveLabel } from "../hooks/useLiveLabel";
 import { presentRunResult, runResultPreview } from "../runResult";
-import { isActiveRunStatus, type Card, type PostEventBody, type RunRecord } from "../types";
+import { isActiveRunStatus, isAwaitingAnswer, type Card, type PostEventBody, type RunRecord } from "../types";
 import { ConfirmDialog, Empty, Field, Modal, StatusChip } from "../components/ui";
 
 export function MonitorPage() {
-  const { state, toast, refresh, setPage, focusRunId, clearFocusRun } = useHub();
+  const { state, toast, refresh, setPage, openCard, focusRunId, clearFocusRun } = useHub();
   const runs = state?.runs ?? [];
+  const cards = state?.cards ?? [];
   const workers = state?.workers ?? [];
   const rules = state?.rules ?? [];
   const [ruleFilter, setRuleFilter] = useState("");
@@ -29,11 +30,20 @@ export function MonitorPage() {
     clearFocusRun();
   }, [focusRunId, clearFocusRun]);
 
-  const statuses = useMemo(() => Array.from(new Set(runs.map((run) => run.status))).sort(), [runs]);
+  const waitingCards = new Map(
+    cards.filter(isAwaitingAnswer).map((card) => [card.runId, card]),
+  );
+  const runStatus = (run: RunRecord) => waitingCards.has(run.id) ? "awaiting_answer" : run.status;
+  const statuses = Array.from(new Set(runs.map(runStatus))).sort();
   const ruleNames = useMemo(() => Array.from(new Set(runs.map((run) => run.ruleName).filter(Boolean))).sort(), [runs]);
+  const activeStatus = statuses.includes(statusFilter) ? statusFilter : "";
+  useEffect(() => {
+    if (activeStatus !== statusFilter) setStatusFilter(activeStatus);
+  }, [activeStatus, statusFilter]);
+
   const filtered = runs.filter((run) => {
     if (ruleFilter && run.ruleName !== ruleFilter) return false;
-    if (statusFilter && run.status !== statusFilter) return false;
+    if (activeStatus && runStatus(run) !== activeStatus) return false;
     return true;
   });
 
@@ -41,6 +51,8 @@ export function MonitorPage() {
     if (runs.length === 0) return null;
     return [...runs].sort((a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0))[0];
   }, [runs]);
+
+  const latestQuestion = latest && waitingCards.get(latest.id);
 
   const cancel = async (run: RunRecord) => {
     setCancelling(run.id);
@@ -81,11 +93,18 @@ export function MonitorPage() {
           <>
             <div className="toolbar" style={{ marginBottom: 0 }}>
               <h3 style={{ margin: 0 }}>
-                {latest.ruleName || "未命名规则"} · {statusLabel(latest.status)}
+                {latest.ruleName || "未命名规则"} · {statusLabel(runStatus(latest))}
               </h3>
-              <button className="btn sm" type="button" onClick={() => setSelectedId(latest.id)}>
-                打开这次运行
-              </button>
+              <div className="page-header-actions">
+                {latestQuestion ? (
+                  <button className="btn sm primary" type="button" onClick={() => openCard(latestQuestion.id)}>
+                    去答复
+                  </button>
+                ) : null}
+                <button className="btn sm" type="button" onClick={() => setSelectedId(latest.id)}>
+                  打开这次运行
+                </button>
+              </div>
             </div>
             <p className="lead-body">{runLeadText(latest)}</p>
           </>
@@ -112,13 +131,13 @@ export function MonitorPage() {
           </div>
           {statuses.length > 0 ? (
             <div className="tabs" style={{ marginBottom: 14 }}>
-              <button className={`tab${statusFilter === "" ? " active" : ""}`} onClick={() => setStatusFilter("")} type="button">
+              <button className={`tab${activeStatus === "" ? " active" : ""}`} onClick={() => setStatusFilter("")} type="button">
                 全部
               </button>
               {statuses.map((status) => (
                 <button
                   key={status}
-                  className={`tab${statusFilter === status ? " active" : ""}`}
+                  className={`tab${activeStatus === status ? " active" : ""}`}
                   onClick={() => setStatusFilter(status)}
                   type="button"
                 >
@@ -128,7 +147,9 @@ export function MonitorPage() {
             </div>
           ) : null}
           {filtered.length === 0 ? (
-            <Empty>还没有运行。写一条规则，或用右上角的「发送测试事件」试一次。</Empty>
+            <Empty>{runs.length === 0
+              ? "还没有运行。写一条规则，或用右上角的「发送测试事件」试一次。"
+              : "当前筛选下没有符合条件的运行。"}</Empty>
           ) : (
             <div className="table-wrap">
               <table>
@@ -147,6 +168,7 @@ export function MonitorPage() {
                   {filtered.map((run) => {
                     const usage = usageLabel(run.usage);
                     const lead = runLeadText(run);
+                    const question = waitingCards.get(run.id);
                     return (
                       <tr key={run.id}>
                         <td>
@@ -161,7 +183,7 @@ export function MonitorPage() {
                         </td>
                         <td>{run.ruleName || "—"}</td>
                         <td>
-                          <StatusChip status={run.status} />
+                          <StatusChip status={runStatus(run)} />
                         </td>
                         <td className="muted">{run.lane || "—"}</td>
                         <td>
@@ -174,7 +196,11 @@ export function MonitorPage() {
                           <RelativeTime ts={run.updatedAt ?? run.startedAt ?? run.createdAt} />
                         </td>
                         <td>
-                          {isActiveRunStatus(run.status) ? (
+                          {question ? (
+                            <button className="btn sm" type="button" style={{ whiteSpace: "nowrap" }} onClick={() => openCard(question.id)}>
+                              去答复
+                            </button>
+                          ) : isActiveRunStatus(run.status) ? (
                             <button
                               className="btn sm danger"
                               disabled={cancelling === run.id}
@@ -253,13 +279,13 @@ export function MonitorPage() {
       </div>
 
       {selected ? (
-        <Modal title={`${selected.ruleName || "未命名规则"} · ${statusLabel(selected.status)}`} onClose={() => setSelectedId(null)} drawer>
+        <Modal title={`${selected.ruleName || "未命名规则"} · ${statusLabel(runStatus(selected))}`} onClose={() => setSelectedId(null)} drawer>
           <RunResult
             run={selected}
-            cards={state?.cards ?? []}
-            onOpenCards={() => {
+            cards={cards}
+            onOpenCard={(id) => {
               setSelectedId(null);
-              setPage("cards");
+              openCard(id);
             }}
           />
           <details>
@@ -267,7 +293,7 @@ export function MonitorPage() {
           <dl className="kv">
             <dt>规则</dt>
             <dd>{selected.ruleName || "—"}</dd>
-            <dt>状态</dt>
+            <dt>执行状态</dt>
             <dd>
               <StatusChip status={selected.status} />
               {selected.outcome ? ` · 结果 ${statusLabel(selected.outcome)}` : ""}
@@ -411,11 +437,11 @@ function usageLabel(usage?: Record<string, number>): string | null {
 function RunResult({
   run,
   cards,
-  onOpenCards,
+  onOpenCard,
 }: {
   run: RunRecord;
   cards: Card[];
-  onOpenCards: () => void;
+  onOpenCard: (id: string) => void;
 }) {
   const presented = presentRunResult(run);
   const linked = cards.filter(
@@ -437,8 +463,8 @@ function RunResult({
               {card.title ? <strong>{card.title}</strong> : null}
               {card.body ? <p className="result-card-body">{card.body}</p> : null}
               <div>
-                <button className="btn sm" type="button" onClick={onOpenCards}>
-                  在卡片页查看
+                <button className="btn sm" type="button" onClick={() => onOpenCard(card.id)}>
+                  {isAwaitingAnswer(card) ? "去答复" : "在卡片页查看"}
                 </button>
               </div>
             </div>
@@ -450,11 +476,6 @@ function RunResult({
               <div className="result-card-kicker">{card.kind === "ask" ? "提问" : "通知"}</div>
               {card.title ? <strong>{card.title}</strong> : null}
               {card.body ? <p className="result-card-body">{card.body}</p> : null}
-              <div>
-                <button className="btn sm" type="button" onClick={onOpenCards}>
-                  在卡片页查看
-                </button>
-              </div>
             </div>
           ))
         : null}

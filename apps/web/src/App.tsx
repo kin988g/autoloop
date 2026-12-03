@@ -10,10 +10,17 @@ import { SecretsPage } from "./pages/SecretsPage";
 export default function App() {
   return (
     <HubProvider>
-      <Layout>
-        <ActivePage />
-      </Layout>
+      <Console />
     </HubProvider>
+  );
+}
+
+function Console() {
+  const { connectionRevision } = useHub();
+  return (
+    <Layout>
+      <ActivePage key={connectionRevision} />
+    </Layout>
   );
 }
 

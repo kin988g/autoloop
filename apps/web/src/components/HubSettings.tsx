@@ -15,6 +15,8 @@ export function HubSettings() {
 
   if (!settingsOpen) return null;
 
+  const connectionChanged = draftUrl.trim() !== baseUrl || draftToken.trim() !== token;
+
   const test = async () => {
     setTesting(true);
     setTestResult(null);
@@ -73,6 +75,7 @@ export function HubSettings() {
         </div>
       ) : null}
       {testResult ? <div className="banner info">{testResult}</div> : null}
+      {connectionChanged ? <p className="muted">切换连接会清除当前工作台中未保存的草稿。</p> : null}
       <div className="toolbar" style={{ marginTop: 16, marginBottom: 0, justifyContent: "space-between" }}>
         <button
           className="btn ghost sm"

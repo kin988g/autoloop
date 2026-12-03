@@ -108,6 +108,10 @@ export interface Card {
   updatedAt: number;
 }
 
+export function isAwaitingAnswer(card: Card): boolean {
+  return card.kind === "ask" && card.status === "open";
+}
+
 /** Aligned with packages/protocol RunRecord; extra fields parsed defensively if present. */
 export interface RunRecord {
   id: string;
@@ -132,6 +136,7 @@ export interface RunRecord {
   claimedAt?: number;
   notBefore?: number;
   receipt?: unknown;
+  answeredCardId?: string;
 }
 
 /** Aligned with packages/protocol WorkerInfo (`running` is a run-id list). */
@@ -580,6 +585,7 @@ export function parseRun(raw: unknown): RunRecord | null {
   if (!isRecord(raw)) return null;
   const id = asString(raw.id) || asString(raw.runId);
   if (!id) return null;
+  const answer = isRecord(raw.context) && isRecord(raw.context.answer) ? raw.context.answer : undefined;
   const usageRaw = isRecord(raw.usage) ? raw.usage : undefined;
   const usage: Record<string, number> | undefined = usageRaw
     ? Object.fromEntries(
@@ -612,6 +618,7 @@ export function parseRun(raw: unknown): RunRecord | null {
     claimedAt: asOptionalNumber(raw.claimedAt),
     notBefore: asOptionalNumber(raw.notBefore),
     receipt: raw.receipt,
+    answeredCardId: asOptionalString(answer?.cardId),
   };
 }
 

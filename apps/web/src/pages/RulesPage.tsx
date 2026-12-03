@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
-import { Plus, Save, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Plus, Trash2 } from "lucide-react";
+import { isValidTimeZone, parseCron } from "../../../../packages/protocol/cron";
 import { api, ApiError } from "../api";
 import { useHub } from "../context";
 import { accessLabel, adapterLabel, triggerLabel } from "../format";
@@ -10,37 +11,133 @@ import {
   CRON_PRESETS,
   cloneRules,
   emptyRule,
+  type AppConfig,
   type Rule,
   type TriggerType,
 } from "../types";
 import { ConfirmDialog, Empty, Field, HelpTip, SaveBar, StatusChip, Toggle } from "../components/ui";
 import { ruleChannelHelp, ruleHelp, triggerOverview } from "../fieldHelp";
 
+interface RuleDraft {
+  id: number;
+  rule: Rule;
+  savedName?: string;
+}
+
+type RuleField = "name" | "trigger" | "cron" | "timezone" | "source" | "eventType" | "adapter" | "cwd" | "prompt" | "command" | "timeout";
+type RuleIssue = { field: RuleField; message: string };
+
+function validateRuleFields(rule: Rule, names: ReadonlySet<string>, config: AppConfig): RuleIssue | undefined {
+  const name = rule.name.trim();
+  if (!name) return { field: "name", message: "请输入规则名称。" };
+  if (names.has(name)) return { field: "name", message: "名称与其他规则冲突。" };
+  const trigger = rule.trigger;
+  if (!trigger?.type) return { field: "trigger", message: "请选择触发方式。" };
+  if (trigger.type === "cron" && (!trigger.cron || !parseCron(trigger.cron))) {
+    return { field: "cron", message: "请输入有效的 5 段 cron 表达式，例如 0 9 * * *。" };
+  }
+  if (trigger.type === "cron" && trigger.timezone && !isValidTimeZone(trigger.timezone)) {
+    return { field: "timezone", message: "请输入有效的时区，例如 Asia/Shanghai。" };
+  }
+  if (trigger.type === "webhook" && !trigger.source?.trim()) {
+    return { field: "source", message: "请输入 Webhook 来源。" };
+  }
+  if (trigger.type === "event" && !trigger.eventType?.trim()) {
+    return { field: "eventType", message: "请输入事件类型。" };
+  }
+  const agent = rule.agent;
+  if (!agent?.adapter) return { field: "adapter", message: "请选择执行器。" };
+  if (!config.agents[agent.adapter]?.enabled) {
+    return { field: "adapter", message: `先启用「${adapterLabel(agent.adapter)}」再保存。` };
+  }
+  if (!agent.cwd?.trim()) return { field: "cwd", message: "请输入工作目录。" };
+  if (!agent.prompt?.trim()) return { field: "prompt", message: "请输入任务说明。" };
+  if (agent.adapter === "command" && !agent.command?.[0]?.trim()) {
+    return { field: "command", message: "请先填写可执行文件。" };
+  }
+  if (agent.timeoutMinutes !== undefined && (!Number.isFinite(agent.timeoutMinutes) || agent.timeoutMinutes <= 0)) {
+    return { field: "timeout", message: "超时必须大于 0 分钟。" };
+  }
+}
+
+function firstRuleIssue(rules: Rule[], config: AppConfig) {
+  const names = new Set<string>();
+  for (const [index, rule] of rules.entries()) {
+    const issue = validateRuleFields(rule, names, config);
+    if (issue) return { ...issue, index };
+    names.add(rule.name.trim());
+  }
+}
+
+function prepareRuleForSave(rule: Rule): Rule {
+  const trigger = { ...rule.trigger };
+  if (trigger.type !== "cron") {
+    // Keep valid inactive values for switching back, but never send invalid hidden fields.
+    if (trigger.cron !== undefined && !parseCron(trigger.cron)) delete trigger.cron;
+    if (trigger.timezone !== undefined && !isValidTimeZone(trigger.timezone)) delete trigger.timezone;
+  }
+  if (trigger.source !== undefined && !trigger.source.trim()) delete trigger.source;
+  if (trigger.eventType !== undefined && !trigger.eventType.trim()) delete trigger.eventType;
+  return { ...rule, trigger };
+}
+
+let nextDraftId = 0;
+
+function createDraft(rule: Rule, savedName?: string): RuleDraft {
+  return { id: nextDraftId++, rule, savedName };
+}
+
 export function RulesPage() {
   const { rules: serverRules, config, toast, refresh, applyStateRules, openRun } = useHub();
-  const [drafts, setDrafts] = useState<Rule[]>(() => cloneRules(serverRules));
-  const [selectedName, setSelectedName] = useState<string | null>(serverRules[0]?.name ?? null);
+  const [drafts, setDrafts] = useState(() => cloneRules(serverRules).map((rule) => createDraft(rule, rule.name)));
+  const [selectedId, setSelectedId] = useState<number | null>(() => drafts[0]?.id ?? null);
   const [jsonText, setJsonText] = useState("");
   const [jsonError, setJsonError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [query, setQuery] = useState("");
   const [baseline, setBaseline] = useState(() => JSON.stringify(serverRules));
-  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
-  const [pendingRun, setPendingRun] = useState<string | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
+  const [pendingRunId, setPendingRunId] = useState<number | null>(null);
+  const [issue, setIssue] = useState<(RuleIssue & { draftId: number }) | null>(null);
+  const editorRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!issue || issue.draftId !== selectedId) return;
+    const field = editorRef.current?.querySelector<HTMLElement>(`[data-rule-field="${issue.field}"]`);
+    field?.focus({ preventScroll: true });
+    field?.scrollIntoView({ block: "center" });
+  }, [issue, selectedId]);
+
+  const draftRules = drafts.map(({ rule }) => rule);
+  const dirty = JSON.stringify(draftRules) !== baseline;
+  const selected = drafts.find(({ id }) => id === selectedId);
+  const pendingDelete = drafts.find(({ id }) => id === pendingDeleteId);
+  const pendingRun = drafts.find(({ id }) => id === pendingRunId);
+
+  const replaceDrafts = (rules: Rule[], fromHub: boolean) => {
+    const saved = new Map(drafts.filter((draft) => draft.savedName !== undefined).map((draft) => [draft.savedName, draft]));
+    const updated = cloneRules(rules).map((rule) => {
+      const name = rule.name.trim();
+      const prior = saved.get(name);
+      if (fromHub) return prior ? { ...prior, rule } : createDraft(rule, name);
+      if (prior) return { ...prior, rule };
+      const unsaved = drafts.filter((draft) => draft.savedName === undefined && draft.rule.name.trim() === name);
+      return unsaved.length === 1 ? { ...unsaved[0], rule } : createDraft(rule);
+    });
+    setDrafts(updated);
+    setIssue(null);
+    if (!updated.some(({ id }) => id === selectedId)) {
+      setSelectedId(updated[0]?.id ?? null);
+    }
+  };
 
   useEffect(() => {
     const next = JSON.stringify(serverRules);
-    if (next === baseline) return;
-    if (JSON.stringify(drafts) === baseline) {
-      setDrafts(cloneRules(serverRules));
+    if (next !== baseline && !dirty) {
+      replaceDrafts(serverRules, true);
       setBaseline(next);
-      if (selectedName && !serverRules.some((rule) => rule.name === selectedName)) {
-        setSelectedName(serverRules[0]?.name ?? null);
-      }
     }
-  }, [serverRules, baseline, drafts, selectedName]);
-
-  const dirty = JSON.stringify(drafts) !== baseline;
+  }, [serverRules, baseline, dirty, drafts, selectedId]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -51,68 +148,47 @@ export function RulesPage() {
     window.addEventListener("beforeunload", onLeave);
     return () => window.removeEventListener("beforeunload", onLeave);
   }, [dirty]);
-  const selected = drafts.find((rule) => rule.name === selectedName) ?? null;
-  const visible = drafts.filter((rule) => {
+
+  const nameClash = selected && selected.rule.name.trim() !== "" && drafts.some(
+    ({ id, rule }) => id !== selected.id && rule.name.trim() === selected.rule.name.trim(),
+  );
+  const visible = drafts.filter(({ rule }) => {
     const q = query.trim().toLowerCase();
     if (!q) return true;
     return `${rule.name} ${rule.description ?? ""} ${rule.trigger.type}`.toLowerCase().includes(q);
   });
 
   const setSelected = (updater: (rule: Rule) => Rule) => {
-    if (!selected) return;
-    setDrafts((prev) => prev.map((rule) => (rule.name === selected.name ? updater(rule) : rule)));
+    if (issue?.draftId === selectedId) setIssue(null);
+    setDrafts((prev) => prev.map((draft) => (
+      draft.id === selectedId ? { ...draft, rule: updater(draft.rule) } : draft
+    )));
   };
 
-  const renameSelected = (nextName: string) => {
-    if (!selected) return;
-    const previous = selected.name;
-    setDrafts((prev) => prev.map((rule) => (rule.name === previous ? { ...rule, name: nextName } : rule)));
-    setSelectedName(nextName);
-  };
-
-  const validate = (list: Rule[]): string | null => {
-    if (list.length === 0) return null;
-    const names = new Set<string>();
-    for (const rule of list) {
-      const name = rule.name.trim();
-      if (!name) return "规则名称不能为空";
-      if (names.has(name)) return `规则名称重复：${name}`;
-      names.add(name);
-      if (!rule.trigger?.type) return `${name}: 请选择触发类型`;
-      if (rule.trigger.type === "cron") {
-        if (!rule.trigger.cron?.trim()) return `${name}: cron 表达式不能为空`;
-        if (rule.trigger.cron.trim().split(/\s+/).length !== 5) return `${name}: cron 需要 5 段，例如 0 9 * * *`;
-      }
-      if (rule.trigger.type === "webhook" && !rule.trigger.source?.trim()) return `${name}: webhook 需要填写 source`;
-      if (rule.trigger.type === "event" && !rule.trigger.eventType?.trim()) return `${name}: event 需要填写 eventType`;
-      if (!rule.agent?.adapter) return `${name}: 请选择执行器`;
-      const agentConfig = config.agents[rule.agent.adapter];
-      if (!agentConfig?.enabled) return `${name}: 执行器「${adapterLabel(rule.agent.adapter)}」未启用。到「Agent 与参数」打开它。`;
-      if (!rule.agent?.cwd?.trim()) return `${name}: 请填写工作目录`;
-      if (!rule.agent?.prompt?.trim()) return `${name}: 请填写任务说明`;
-      if (rule.agent.adapter === "command" && (!rule.agent.command || rule.agent.command.length === 0)) {
-        return `${name}: 命令执行器需要至少一条参数`;
-      }
-      if (rule.agent.timeoutMinutes !== undefined && rule.agent.timeoutMinutes <= 0) {
-        return `${name}: 超时必须大于 0`;
-      }
-    }
-    return null;
-  };
-
-  const save = async (list = drafts) => {
-    const error = validate(list);
+  const save = async () => {
+    const list = draftRules.map(prepareRuleForSave);
+    const error = firstRuleIssue(list, config);
     if (error) {
-      toast({ kind: "error", title: "校验未通过", detail: error });
+      const draftId = drafts[error.index].id;
+      setSelectedId(draftId);
+      setQuery("");
+      setIssue({ field: error.field, message: error.message, draftId });
       return;
     }
+    setIssue(null);
     setSaving(true);
     try {
       const result = await api.putRules(list);
       const saved = result.rules.length > 0 ? result.rules : list;
       const previous = JSON.parse(baseline) as Rule[];
       const removed = previous.filter((rule) => !saved.some((item) => item.name === rule.name)).map((rule) => rule.name);
-      setDrafts(cloneRules(saved));
+      const savedDrafts = cloneRules(saved).map((rule, index) => ({
+        ...drafts[index], rule, savedName: rule.name,
+      }));
+      const namesById = new Map(savedDrafts.map((draft) => [draft.id, draft.savedName]));
+      setDrafts((current) => current === drafts ? savedDrafts : current.map((draft) => ({
+        ...draft, savedName: namesById.get(draft.id),
+      })));
       setBaseline(JSON.stringify(saved));
       applyStateRules(saved);
       toast({
@@ -131,33 +207,35 @@ export function RulesPage() {
   const addRule = () => {
     let idx = drafts.length + 1;
     let name = `new-rule-${idx}`;
-    const existing = new Set(drafts.map((rule) => rule.name));
+    const existing = new Set(draftRules.map((rule) => rule.name.trim()));
     while (existing.has(name)) {
       idx += 1;
       name = `new-rule-${idx}`;
     }
-    const next = emptyRule({ name });
+    const next = createDraft(emptyRule({ name }));
     setDrafts((prev) => [...prev, next]);
-    setSelectedName(name);
+    setQuery("");
+    setSelectedId(next.id);
   };
 
   const duplicate = (rule: Rule) => {
     let idx = 2;
     let name = `${rule.name}-copy`;
-    const existing = new Set(drafts.map((item) => item.name));
+    const existing = new Set(draftRules.map((item) => item.name.trim()));
     while (existing.has(name)) {
       name = `${rule.name}-copy-${idx}`;
       idx += 1;
     }
-    const copy = { ...structuredClone(rule), name };
+    const copy = createDraft({ ...structuredClone(rule), name });
     setDrafts((prev) => [...prev, copy]);
-    setSelectedName(name);
+    setQuery("");
+    setSelectedId(copy.id);
   };
 
-  const remove = (name: string) => {
-    const next = drafts.filter((rule) => rule.name !== name);
+  const remove = (id: number) => {
+    const next = drafts.filter((draft) => draft.id !== id);
     setDrafts(next);
-    if (selectedName === name) setSelectedName(next[0]?.name ?? null);
+    if (selectedId === id) setSelectedId(next[0]?.id ?? null);
   };
 
   const applyJson = () => {
@@ -169,35 +247,31 @@ export function RulesPage() {
         if (!item || typeof item !== "object") throw new Error(`第 ${index + 1} 条不是对象`);
         return emptyRule(item as Partial<Rule>);
       });
-      const error = validate(rules);
-      if (error) throw new Error(error);
-      setDrafts(rules);
+      const error = firstRuleIssue(rules.map(prepareRuleForSave), config);
+      if (error) throw new Error(`第 ${error.index + 1} 条规则：${error.message}`);
+      replaceDrafts(rules, false);
       setJsonError(null);
-      if (selectedName && !rules.some((rule) => rule.name === selectedName)) {
-        setSelectedName(rules[0]?.name ?? null);
-      }
     } catch (error) {
       setJsonError(error instanceof Error ? error.message : "JSON 无法解析");
     }
   };
 
   const openJson = () => {
-    setJsonText(JSON.stringify({ rules: drafts }, null, 2));
+    setJsonText(JSON.stringify({ rules: draftRules }, null, 2));
     setJsonError(null);
   };
 
   const resetDrafts = () => {
-    setDrafts(cloneRules(serverRules));
+    replaceDrafts(serverRules, true);
     setBaseline(JSON.stringify(serverRules));
   };
 
-  const requestRun = (name: string) => {
-    const rule = drafts.find((item) => item.name === name);
-    if (rule?.agent.access === "bypassPermissions") {
-      setPendingRun(name);
+  const requestRun = (id: number, rule: Rule) => {
+    if (!dirty && rule.agent.access === "bypassPermissions") {
+      setPendingRunId(id);
       return;
     }
-    void quickAction("run", name);
+    void quickAction("run", rule.name);
   };
 
   const quickAction = async (kind: "pause" | "resume" | "run", name: string) => {
@@ -224,25 +298,11 @@ export function RulesPage() {
   };
 
   return (
-    <div className="page">
+    <div className="page rule-edit-page">
       <div className="page-header">
         <div>
           <h2>规则编辑</h2>
-          <p>规定何时跑、交给哪个 Agent、结果发到哪里。改完要点保存。</p>
-        </div>
-        <div className="page-header-actions">
-          {dirty ? (
-            <span className="pill">
-              <span className="dirty-dot" /> 有未保存更改
-            </span>
-          ) : null}
-          <button className="btn" disabled={!dirty} onClick={resetDrafts}>
-            重置
-          </button>
-          <button className="btn primary" disabled={saving} onClick={() => void save()}>
-            <Save size={15} strokeWidth={1.75} />
-            保存全部规则
-          </button>
+          <p>规定何时跑、交给哪个 Agent、结果发到哪里。</p>
         </div>
       </div>
 
@@ -268,11 +328,12 @@ export function RulesPage() {
               )
             ) : (
               <div className="rule-list">
-                {visible.map((rule) => (
+                {visible.map(({ id, rule }) => (
                   <button
-                    key={rule.name || `draft-${rule.description}`}
-                    className={`rule-item${selectedName === rule.name ? " selected" : ""}`}
-                    onClick={() => setSelectedName(rule.name)}
+                    key={id}
+                    className={`rule-item${selectedId === id ? " selected" : ""}`}
+                    onClick={() => setSelectedId(id)}
+                    aria-pressed={selectedId === id}
                     type="button"
                   >
                     <div className="row">
@@ -285,25 +346,6 @@ export function RulesPage() {
                         <StatusChip status={rule.enabled ? "enabled" : "disabled"} />
                         {rule.paused ? <StatusChip status="paused" /> : null}
                       </div>
-                      <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }} onClick={(event) => event.stopPropagation()}>
-                        <button
-                          className="btn sm"
-                          type="button"
-                          title={rule.paused ? "恢复后，下一次到点会再跑" : "下一次调度才生效"}
-                          onClick={() => void quickAction(rule.paused ? "resume" : "pause", rule.name)}
-                        >
-                          {rule.paused ? "继续定时" : "暂停"}
-                        </button>
-                        <button className="btn sm" type="button" onClick={() => requestRun(rule.name)}>
-                          现在运行
-                        </button>
-                        <button className="btn sm" type="button" onClick={() => duplicate(rule)}>
-                          复制
-                        </button>
-                        <button className="btn sm danger" type="button" onClick={() => setPendingDelete(rule.name)}>
-                          删除
-                        </button>
-                      </div>
                     </div>
                   </button>
                 ))}
@@ -311,14 +353,51 @@ export function RulesPage() {
             )}
           </section>
 
-          <section className="card editor-card">
+          <section className="card editor-card" ref={editorRef}>
             {selected ? (
-              <RuleForm
-                rule={selected}
-                allNames={drafts.map((rule) => rule.name)}
-                onRename={renameSelected}
-                onChange={setSelected}
-              />
+              <>
+                <div className="rule-editor-header">
+                  <h3>{selected.rule.name || "未命名规则"}</h3>
+                  <div className="rule-editor-actions">
+                    <button className="btn sm" type="button" onClick={() => requestRun(selected.id, selected.rule)}>
+                      现在运行
+                    </button>
+                    <details
+                      className="rule-more"
+                      key={selected.id}
+                      onBlur={(event) => {
+                        if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key !== "Escape" || !event.currentTarget.open) return;
+                        event.stopPropagation();
+                        event.currentTarget.open = false;
+                        event.currentTarget.querySelector("summary")?.focus();
+                      }}
+                    >
+                      <summary className="btn sm">更多操作</summary>
+                      <div className="rule-more-actions" onClick={(event) => {
+                        const disclosure = event.currentTarget.closest("details");
+                        if (!disclosure) return;
+                        disclosure.open = false;
+                        disclosure.querySelector("summary")?.focus();
+                      }}>
+                        <button className="btn sm" type="button" onClick={() => void quickAction(selected.rule.paused ? "resume" : "pause", selected.rule.name)}>
+                          {selected.rule.paused ? "继续定时" : "暂停"}
+                        </button>
+                        <button className="btn sm" type="button" onClick={() => duplicate(selected.rule)}>复制</button>
+                        <button className="btn sm danger" type="button" onClick={() => setPendingDeleteId(selected.id)}>删除</button>
+                      </div>
+                    </details>
+                  </div>
+                </div>
+                <RuleForm
+                  rule={selected.rule}
+                  nameClash={Boolean(nameClash)}
+                  issue={issue?.draftId === selected.id ? issue : undefined}
+                  onChange={setSelected}
+                />
+              </>
             ) : (
               <Empty>请选择左侧一条规则，或新建规则。</Empty>
             )}
@@ -347,24 +426,24 @@ export function RulesPage() {
       {pendingDelete ? (
         <ConfirmDialog
           title="删除规则"
-          body={`从草稿中去掉「${pendingDelete}」。保存后 Hub 里也会去掉。`}
+          body={`从草稿中去掉「${pendingDelete.rule.name || "未命名"}」。保存后 Hub 里也会去掉。`}
           confirmLabel="删除"
-          onClose={() => setPendingDelete(null)}
+          onClose={() => setPendingDeleteId(null)}
           onConfirm={() => {
-            remove(pendingDelete);
-            setPendingDelete(null);
+            remove(pendingDelete.id);
+            setPendingDeleteId(null);
           }}
         />
       ) : null}
       {pendingRun ? (
         <ConfirmDialog
           title="跳过确认"
-          body={`「${pendingRun}」会按目录 ${drafts.find((rule) => rule.name === pendingRun)?.agent.cwd || "（未填写）"} 直接改文件。确认现在运行？`}
+          body={`「${pendingRun.rule.name}」会按目录 ${pendingRun.rule.agent.cwd || "（未填写）"} 直接改文件。确认现在运行？`}
           confirmLabel="现在运行"
-          onClose={() => setPendingRun(null)}
+          onClose={() => setPendingRunId(null)}
           onConfirm={() => {
-            const name = pendingRun;
-            setPendingRun(null);
+            const name = pendingRun.rule.name;
+            setPendingRunId(null);
             void quickAction("run", name);
           }}
         />
@@ -377,22 +456,24 @@ export function RulesPage() {
 
 function RuleForm({
   rule,
-  allNames,
-  onRename,
+  nameClash,
+  issue,
   onChange,
 }: {
   rule: Rule;
-  allNames: string[];
-  onRename: (name: string) => void;
+  nameClash: boolean;
+  issue?: RuleIssue;
   onChange: (updater: (rule: Rule) => Rule) => void;
 }) {
-  const { config } = useHub();
+  const { config, setPage } = useHub();
   const [customChannel, setCustomChannel] = useState("");
-  const adapterEnabled = rule.agent.adapter ? config.agents[rule.agent.adapter]?.enabled === true : true;
-  const nameClash = useMemo(() => {
-    const name = rule.name.trim();
-    return name.length > 0 && allNames.filter((item) => item === rule.name).length > 1;
-  }, [allNames, rule.name]);
+  const adapter = rule.agent.adapter;
+  const adapterDisabled = adapter && !config.agents[adapter]?.enabled;
+  const fieldError = (field: RuleField) => issue?.field === field ? issue.message : undefined;
+  const openAdapterSettings = () => {
+    setPage("agents");
+    requestAnimationFrame(() => document.getElementById(`agent-${adapter}`)?.querySelector<HTMLInputElement>('input[role="switch"]')?.focus());
+  };
 
   const setTrigger = (type: TriggerType) => {
     onChange((current) => ({
@@ -419,8 +500,16 @@ function RuleForm({
       <div className="editor-section">
         <div className="section-title">基础信息</div>
         <div className="form-grid">
-          <Field label="名称" error={nameClash ? "名称与其他规则冲突" : undefined} help={ruleHelp.name}>
-            <input value={rule.name} onChange={(event) => onRename(event.target.value)} />
+          <Field label="名称" error={fieldError("name") ?? (nameClash ? "名称与其他规则冲突。" : undefined)} help={ruleHelp.name}>
+            <input
+              type="text" data-rule-field="name"
+              value={rule.name}
+              required
+              onChange={(event) => {
+                const name = event.currentTarget.value;
+                onChange((current) => ({ ...current, name }));
+              }}
+            />
           </Field>
           <Field label="车道字段" help={ruleHelp.laneKey}>
             <input
@@ -448,10 +537,10 @@ function RuleForm({
 
       <div className="editor-section">
         <div className="section-title">触发器</div>
-        <Field label="触发方式" help={triggerOverview(rule.trigger.type)}>
+        <Field label="触发方式" help={triggerOverview(rule.trigger.type)} error={fieldError("trigger")}>
           <div className="tabs">
             {(["cron", "webhook", "manual", "event"] as TriggerType[]).map((type) => (
-              <button key={type} className={`tab${rule.trigger.type === type ? " active" : ""}`} onClick={() => setTrigger(type)} type="button">
+              <button key={type} data-rule-field={type === "cron" ? "trigger" : undefined} className={`tab${rule.trigger.type === type ? " active" : ""}`} onClick={() => setTrigger(type)} type="button">
                 {triggerLabel(type)}
               </button>
             ))}
@@ -459,9 +548,10 @@ function RuleForm({
         </Field>
         {rule.trigger.type === "cron" ? (
           <div className="form-grid">
-            <Field label="cron（5 段）" className="span-2" help={ruleHelp.cron}>
+            <Field label="cron（5 段）" className="span-2" help={ruleHelp.cron} error={fieldError("cron")}>
               <input
                 className="mono"
+                type="text" data-rule-field="cron"
                 value={rule.trigger.cron ?? ""}
                 onChange={(event) => onChange((current) => ({ ...current, trigger: { ...current.trigger, cron: event.target.value } }))}
                 placeholder="0 9 * * *"
@@ -479,8 +569,9 @@ function RuleForm({
                 </button>
               ))}
             </div>
-            <Field label="timezone" help={ruleHelp.timezone}>
+            <Field label="timezone" help={ruleHelp.timezone} error={fieldError("timezone")}>
               <input
+                type="text" data-rule-field="timezone"
                 value={rule.trigger.timezone ?? ""}
                 placeholder="Asia/Shanghai"
                 onChange={(event) =>
@@ -492,8 +583,9 @@ function RuleForm({
         ) : null}
         {rule.trigger.type === "webhook" ? (
           <div className="form-grid">
-            <Field label="source" help={ruleHelp.webhookSource}>
+            <Field label="source" help={ruleHelp.webhookSource} error={fieldError("source")}>
               <input
+                type="text" data-rule-field="source"
                 value={rule.trigger.source ?? ""}
                 placeholder="github / gitlab / custom"
                 onChange={(event) =>
@@ -513,8 +605,9 @@ function RuleForm({
           </div>
         ) : null}
         {rule.trigger.type === "event" ? (
-          <Field label="eventType" help={ruleHelp.eventType}>
+          <Field label="eventType" help={ruleHelp.eventType} error={fieldError("eventType")}>
             <input
+              type="text" data-rule-field="eventType"
               value={rule.trigger.eventType ?? ""}
               placeholder="task.completed"
               onChange={(event) =>
@@ -532,10 +625,12 @@ function RuleForm({
           <Field
             label="执行器"
             help={ruleHelp.adapter}
-            error={adapterEnabled ? undefined : "这个执行器还没启用。到「Agent 与参数」打开它，才能保存。"}
+            error={adapterDisabled ? `先启用「${adapterLabel(adapter)}」再保存。` : !adapter ? fieldError("adapter") : undefined}
           >
             <select
+              data-rule-field="adapter"
               value={rule.agent.adapter}
+              required
               onChange={(event) =>
                 onChange((current) => ({
                   ...current,
@@ -551,6 +646,9 @@ function RuleForm({
                 </option>
               ))}
             </select>
+            {adapterDisabled ? (
+              <button className="btn sm rule-adapter-link" type="button" onClick={openAdapterSettings}>前往启用「{adapterLabel(adapter)}」</button>
+            ) : null}
           </Field>
           <Field
             label="权限"
@@ -573,17 +671,19 @@ function RuleForm({
               ))}
             </select>
           </Field>
-          <Field label="工作目录" help={ruleHelp.cwd}>
+          <Field label="工作目录" help={ruleHelp.cwd} error={fieldError("cwd")}>
             <input
+              type="text" data-rule-field="cwd"
               value={rule.agent.cwd}
               placeholder="E:\AIProj\autoloop-studio"
               onChange={(event) => onChange((current) => ({ ...current, agent: { ...current.agent, cwd: event.target.value } }))}
             />
           </Field>
-          <Field label="超时（分钟）" hint="默认 180" help={ruleHelp.timeout}>
+          <Field label="超时（分钟）" hint="默认 180" help={ruleHelp.timeout} error={fieldError("timeout")}>
             <input
               type="number"
               min={1}
+              data-rule-field="timeout"
               value={rule.agent.timeoutMinutes ?? ""}
               onChange={(event) =>
                 onChange((current) => ({
@@ -610,13 +710,16 @@ function RuleForm({
           </Field>
           <Field
             label="任务说明"
+            error={fieldError("prompt")}
             className="span-2"
             help={ruleHelp.prompt}
             helpWide
             hint="结果要回到监控页，任务说明里保留一行 agent-autoloop。"
           >
             <textarea
+              data-rule-field="prompt"
               className="prompt-editor mono"
+              required
               value={rule.agent.prompt}
               onChange={(event) => onChange((current) => ({ ...current, agent: { ...current.agent, prompt: event.target.value } }))}
             />
@@ -626,6 +729,7 @@ function RuleForm({
         {rule.agent.adapter === "command" ? (
           <CommandEditor
             command={rule.agent.command ?? []}
+            error={fieldError("command")}
             onChange={(command) => onChange((current) => ({ ...current, agent: { ...current.agent, command } }))}
           />
         ) : null}
@@ -697,7 +801,7 @@ function RuleForm({
   );
 }
 
-function CommandEditor({ command, onChange }: { command: string[]; onChange: (command: string[]) => void }) {
+function CommandEditor({ command, error, onChange }: { command: string[]; error?: string; onChange: (command: string[]) => void }) {
   const list = command.length === 0 ? [""] : command;
   return (
     <>
@@ -710,6 +814,10 @@ function CommandEditor({ command, onChange }: { command: string[]; onChange: (co
         <div className="cmd-row" key={index}>
           <input
             className="mono"
+            aria-label={index === 0 ? "可执行文件" : `参数 ${index}`}
+            data-rule-field={index === 0 ? "command" : undefined}
+            aria-invalid={index === 0 && Boolean(error) || undefined}
+            aria-describedby={index === 0 && error ? "rule-command-error" : undefined}
             value={item}
             placeholder={index === 0 ? "可执行文件，例如 bash" : "参数，可含 {prompt}"}
             onChange={(event) => {
@@ -729,6 +837,7 @@ function CommandEditor({ command, onChange }: { command: string[]; onChange: (co
           </button>
         </div>
       ))}
+      {error ? <p className="hint field-error" id="rule-command-error">{error}</p> : null}
       <button className="btn sm" type="button" onClick={() => onChange([...list, ""]) }>
         <Plus size={14} strokeWidth={1.75} />
         添加参数

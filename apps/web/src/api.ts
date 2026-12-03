@@ -49,24 +49,32 @@ export class ApiError extends Error {
   }
 }
 
-export function getStoredBaseUrl(): string {
-  try {
-    const stored = localStorage.getItem(STORAGE_BASE_URL);
-    return stored === null ? DEFAULT_BASE_URL : stored;
-  } catch {
-    return DEFAULT_BASE_URL;
+let sessionConnection: { baseUrl: string; token: string } | undefined;
+
+function getSessionConnection(): { baseUrl: string; token: string } {
+  if (!sessionConnection) {
+    try {
+      sessionConnection = {
+        baseUrl: localStorage.getItem(STORAGE_BASE_URL) ?? DEFAULT_BASE_URL,
+        token: localStorage.getItem(STORAGE_TOKEN) ?? "",
+      };
+    } catch {
+      sessionConnection = { baseUrl: DEFAULT_BASE_URL, token: "" };
+    }
   }
+  return sessionConnection;
+}
+
+export function getStoredBaseUrl(): string {
+  return getSessionConnection().baseUrl;
 }
 
 export function getStoredToken(): string {
-  try {
-    return localStorage.getItem(STORAGE_TOKEN) ?? "";
-  } catch {
-    return "";
-  }
+  return getSessionConnection().token;
 }
 
 export function persistConnection(baseUrl: string, token: string): void {
+  sessionConnection = { baseUrl, token };
   try {
     localStorage.setItem(STORAGE_BASE_URL, baseUrl);
     if (token) localStorage.setItem(STORAGE_TOKEN, token);
@@ -153,8 +161,8 @@ export const api = {
       timeoutMs: 8000,
     }),
 
-  getState: (opts?: { signal?: AbortSignal }) =>
-    request("/v1/state", { parse: parseHubState, signal: opts?.signal }),
+  getState: (opts?: { baseUrl?: string; token?: string; signal?: AbortSignal }) =>
+    request("/v1/state", { ...opts, parse: parseHubState }),
 
   getRuns: (query?: { rule?: string; status?: string; limit?: number }, opts?: { signal?: AbortSignal }) => {
     const params = new URLSearchParams();

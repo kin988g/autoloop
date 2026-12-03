@@ -15,6 +15,8 @@ import { LiveUptime, RelativeTime } from "./LiveTime";
 import { HubSettings } from "./HubSettings";
 import { Toasts } from "./ui";
 
+import { isAwaitingAnswer } from "../types";
+
 const NAV_GROUPS: Array<{
   label: string;
   items: Array<{ id: PageId; label: string; icon: typeof Activity }>;
@@ -54,7 +56,7 @@ export function Layout({ children }: { children: ReactNode }) {
     baseUrl,
   } = useHub();
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const openCards = state?.stats.openCards ?? state?.cards.filter((card) => card.status === "open").length ?? 0;
+  const awaitingAnswers = state?.cards.filter(isAwaitingAnswer).length ?? 0;
   const activeRuns = state?.stats.activeRuns ?? 0;
   const liveLabel =
     live === "live" ? "实时已连接" : live === "polling" ? "轮询同步" : live === "connecting" ? "连接中" : "离线";
@@ -97,7 +99,7 @@ export function Layout({ children }: { children: ReactNode }) {
                   >
                     <Icon size={16} strokeWidth={1.75} />
                     <span className="nav-label">{item.label}</span>
-                    {item.id === "cards" && openCards > 0 ? <span className="badge warn">{openCards}</span> : null}
+                    {item.id === "cards" && awaitingAnswers > 0 ? <span className="badge warn">{awaitingAnswers}</span> : null}
                     {item.id === "monitor" && activeRuns > 0 ? <span className="badge accent">{activeRuns}</span> : null}
                   </button>
                 );
@@ -132,7 +134,7 @@ export function Layout({ children }: { children: ReactNode }) {
               SSE {live === "live" ? "实时" : live === "polling" ? "轮询" : live === "connecting" ? "连接中" : "离线"}
             </span>
             <span className="pill">
-              待审批 <strong>{openCards}</strong>
+              待答复 <strong>{awaitingAnswers}</strong>
             </span>
             <span className="pill">
               进行中 <strong>{activeRuns}</strong>
@@ -160,7 +162,8 @@ export function Layout({ children }: { children: ReactNode }) {
             </div>
           </div>
         ) : null}
-        <div hidden={!online}>{children}</div>
+        {online && !state ? <div className="page" role="status">正在连接 Hub…</div> : null}
+        <div hidden={!online || !state}>{children}</div>
       </div>
       <HubSettings />
       <Toasts />

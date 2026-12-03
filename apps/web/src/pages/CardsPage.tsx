@@ -1,66 +1,122 @@
-import { useMemo, useState, type ReactNode } from "react";
-import { Bell, CheckCircle2, CircleDot, Inbox } from "lucide-react";
+import { useEffect, useRef, useState, type Ref } from "react";
 import { api, ApiError } from "../api";
 import { useHub, type ToastItem } from "../context";
 import { RelativeTime } from "../components/LiveTime";
 import { formatDateTime } from "../format";
-import type { Card, CardStatus } from "../types";
+import { isAwaitingAnswer, type Card, type CardStatus } from "../types";
 import { Empty, Field, StatusChip } from "../components/ui";
 
-const TABS: Array<{ id: CardStatus | "all"; label: string }> = [
+type CardView = "waiting" | "notices" | "all";
+const VIEWS: { id: CardView; label: string }[] = [
+  { id: "waiting", label: "待答复" },
+  { id: "notices", label: "通知" },
+  { id: "all", label: "全部卡片" },
+];
+const STATUSES: { id: CardStatus | ""; label: string }[] = [
+  { id: "", label: "全部状态" },
   { id: "open", label: "待处理" },
   { id: "decided", label: "已决策" },
   { id: "done", label: "已完成" },
   { id: "closed", label: "已关闭" },
-  { id: "all", label: "全部" },
 ];
 
 export function CardsPage() {
-  const { state, toast, refresh } = useHub();
-  const [tab, setTab] = useState<CardStatus | "all">("open");
+  const { state, toast, refresh, page, setPage, focusCardId, openCard } = useHub();
+  const [view, setView] = useState<CardView>("waiting");
+  const [status, setStatus] = useState<CardStatus | "">("");
+  const viewRevision = useRef(0);
   const cards = state?.cards ?? [];
-  const filtered = useMemo(
-    () => (tab === "all" ? cards : cards.filter((card) => card.status === tab)),
-    [cards, tab],
-  );
-  const counts = useMemo(() => {
-    const result: Record<string, number> = { all: cards.length };
-    for (const card of cards) result[card.status] = (result[card.status] ?? 0) + 1;
-    return result;
-  }, [cards]);
+  const waiting = cards.filter(isAwaitingAnswer);
+  const notices = cards.filter((card) => card.kind === "notice");
+  const focusedCard = cards.find((card) => card.id === focusCardId);
+  const activeView = focusedCard
+    ? isAwaitingAnswer(focusedCard) ? "waiting" : focusedCard.kind === "notice" ? "notices" : "all"
+    : view;
+  const activeStatus = focusedCard?.status ?? status;
+  const visibleCards = activeView === "waiting" ? waiting : activeView === "notices" ? notices : [
+    ...waiting,
+    ...cards.filter((card) => !isAwaitingAnswer(card)),
+  ].filter((card) => !activeStatus || card.status === activeStatus);
+  const resumedRuns = new Map(state?.runs.flatMap((run) => run.answeredCardId ? [[run.answeredCardId, run.id] as const] : []));
+  const focusedCardRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    viewRevision.current++;
+  }, [page, focusCardId]);
+
+  useEffect(() => {
+    if (page !== "cards" || !focusCardId || !focusedCardRef.current) return;
+    focusedCardRef.current.focus({ preventScroll: true });
+    focusedCardRef.current.scrollIntoView({ block: "start" });
+  }, [page, focusCardId, focusedCard?.status]);
 
   return (
     <div className="page">
       <div className="page-header">
         <div>
           <h2>网页拍板卡片</h2>
-          <p>回答 Agent 的提问，或看一条通知。</p>
+          <p>回答 Agent 的提问，或查看运行通知。</p>
         </div>
       </div>
 
-      <div className="kpi-grid">
-        <Kpi label="待处理" value={counts.open ?? 0} hint="open" tone="warn" icon={<Inbox size={15} strokeWidth={1.75} />} />
-        <Kpi label="已决策" value={counts.decided ?? 0} hint="decided" tone="accent" icon={<CircleDot size={15} strokeWidth={1.75} />} />
-        <Kpi label="已完成" value={counts.done ?? 0} hint="done" tone="ok" icon={<CheckCircle2 size={15} strokeWidth={1.75} />} />
-        <Kpi label="已关闭" value={counts.closed ?? 0} hint="closed" tone="neutral" icon={<Bell size={15} strokeWidth={1.75} />} />
+      <div className="toolbar card-filters">
+        <div className="tabs" role="group" aria-label="卡片分类">
+          {VIEWS.map((item) => (
+            <button
+              key={item.id}
+              className={`tab${activeView === item.id ? " active" : ""}`}
+              aria-pressed={activeView === item.id}
+              onClick={() => {
+                viewRevision.current++;
+                setView(item.id);
+                setStatus("");
+                if (focusCardId) setPage("cards");
+              }}
+              type="button"
+            >
+              {item.label}
+              {item.id === "waiting" ? <span className={`badge${waiting.length ? " warn" : ""}`}>{waiting.length}</span> : null}
+            </button>
+          ))}
+        </div>
+        {activeView === "all" ? (
+          <select
+            aria-label="卡片状态"
+            value={activeStatus}
+            onChange={(event) => {
+              viewRevision.current++;
+              setView("all");
+              setStatus(event.target.value as CardStatus | "");
+              if (focusCardId) setPage("cards");
+            }}
+          >
+            {STATUSES.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+          </select>
+        ) : null}
       </div>
-
-      <div className="tabs">
-        {TABS.map((item) => (
-          <button key={item.id} className={`tab${tab === item.id ? " active" : ""}`} onClick={() => setTab(item.id)}>
-            {item.label}
-            <span className={`badge ${item.id === "open" && (counts.open ?? 0) > 0 ? "warn" : ""}`}>
-              {counts[item.id] ?? 0}
-            </span>
-          </button>
-        ))}
-      </div>
-      {filtered.length === 0 ? (
-        <Empty>当前筛选下没有卡片。</Empty>
+      {focusCardId && state && !focusedCard ? <Empty>找不到指定的卡片。</Empty> : null}
+      {visibleCards.length === 0 ? (
+        <Empty>{activeView === "waiting" ? "暂无需要你答复的提问。" : activeView === "notices" ? "暂无运行通知。" : "当前筛选下没有卡片。"}</Empty>
       ) : (
         <div className="card-grid">
-          {filtered.map((card) => (
-            <CardPanel key={card.id} card={card} onChanged={refresh} onToast={toast} />
+          {visibleCards.map((card) => (
+            <CardPanel
+              key={card.id}
+              card={card}
+              resumedRunId={resumedRuns.get(card.id)}
+              focusRef={card.id === focusCardId ? focusedCardRef : undefined}
+              captureAnswerNavigation={() => {
+                const revision = viewRevision.current;
+                const hash = window.location.hash;
+                return () => {
+                  if (viewRevision.current !== revision || window.location.hash !== hash) return false;
+                  openCard(card.id);
+                  return true;
+                };
+              }}
+              onChanged={refresh}
+              onToast={toast}
+            />
           ))}
         </div>
       )}
@@ -68,47 +124,28 @@ export function CardsPage() {
   );
 }
 
-function Kpi({
-  label,
-  value,
-  hint,
-  tone,
-  icon,
-}: {
-  label: string;
-  value: number;
-  hint: string;
-  tone: "accent" | "ok" | "warn" | "neutral";
-  icon: ReactNode;
-}) {
-  return (
-    <div className="kpi">
-      <div className="kpi-top">
-        <div className="label">{label}</div>
-        <span className={`kpi-icon ${tone}`}>{icon}</span>
-      </div>
-      <div className="value">{value}</div>
-      <div className="hint">{hint}</div>
-    </div>
-  );
-}
-
 function CardPanel({
   card,
+  resumedRunId,
+  focusRef,
+  captureAnswerNavigation,
   onChanged,
   onToast,
 }: {
   card: Card;
+  resumedRunId?: string;
+  focusRef?: Ref<HTMLElement>;
+  captureAnswerNavigation: () => () => boolean;
   onChanged: () => Promise<void>;
   onToast: (item: Omit<ToastItem, "id">) => void;
 }) {
-  const { openRun } = useHub();
+  const { openRun, openCard } = useHub();
   const [choice, setChoice] = useState(card.answer?.choice ?? "");
   const [text, setText] = useState(card.answer?.text ?? "");
   const [responder, setResponder] = useState("");
   const [summary, setSummary] = useState("");
   const [busy, setBusy] = useState(false);
-  const canAnswer = card.kind === "ask" && card.status === "open";
+  const canAnswer = isAwaitingAnswer(card);
   const unansweredAsk = card.kind === "ask" && card.status === "open" && !card.answer;
   const canClose = (card.status === "open" || card.status === "decided") && !unansweredAsk;
 
@@ -118,16 +155,19 @@ function CardPanel({
       return;
     }
     setBusy(true);
+    const followAnswer = captureAnswerNavigation();
     try {
       const result = await api.answerCard(card.id, {
         choice: choice || undefined,
         text: text.trim() || undefined,
         responder: responder.trim() || undefined,
       });
+      const followed = followAnswer();
       onToast({
         kind: "ok",
         title: "已提交答复",
-        detail: result.resumedRunId ? `已恢复运行 resumedRunId=${result.resumedRunId}` : "等待 Hub 调度后续 Run",
+        detail: result.resumedRunId ? "已安排续跑" : "这次答复未创建续跑",
+        action: followed ? undefined : { label: "查看答复", onClick: () => openCard(card.id) },
       });
       await onChanged();
     } catch (error) {
@@ -151,10 +191,10 @@ function CardPanel({
   };
 
   return (
-    <article className={`card approval-card ${card.kind}`}>
+    <article className={`card approval-card ${card.kind}`} ref={focusRef} tabIndex={-1} aria-label={card.title}>
       <header>
         <div>
-          <h4>{card.title}</h4>
+          <h3>{card.title}</h3>
           <div className="dim" style={{ marginTop: 4 }}>
             {card.ruleName || "未命名规则"} · {card.lane || "default"} · <RelativeTime ts={card.createdAt} />
           </div>
@@ -182,6 +222,7 @@ function CardPanel({
                 <button
                   key={option}
                   className={`option-btn${choice === option ? " selected" : ""}`}
+                  aria-pressed={choice === option}
                   onClick={() => setChoice(option)}
                   type="button"
                 >
@@ -193,9 +234,12 @@ function CardPanel({
           <Field label="补充说明">
             <textarea value={text} onChange={(event) => setText(event.target.value)} placeholder="可选补充说明" />
           </Field>
-          <Field label="答复人（可选）">
-            <input value={responder} onChange={(event) => setResponder(event.target.value)} placeholder="你的名字" />
-          </Field>
+          <details className="answer-details">
+            <summary>添加答复人（可选）</summary>
+            <Field label="答复人">
+              <input type="text" value={responder} onChange={(event) => setResponder(event.target.value)} placeholder="你的名字" />
+            </Field>
+          </details>
           <button className="btn primary" disabled={busy} onClick={() => void submitAnswer()}>
             提交答复
           </button>
@@ -213,6 +257,11 @@ function CardPanel({
               {formatDateTime(card.answer.answeredAt)}
             </div>
           </div>
+          {resumedRunId ? (
+            <button className="btn sm" type="button" style={{ marginTop: 8 }} onClick={() => openRun(resumedRunId)}>
+              查看续跑结果
+            </button>
+          ) : null}
         </div>
       ) : null}
 

@@ -281,7 +281,7 @@ function AgentCard({
   children?: ReactNode;
 }) {
   return (
-    <section className="agent-card">
+    <section className="agent-card" id={`agent-${tone}`}>
       <div className="agent-card-head">
         <div className="agent-card-title">
           <span className={`agent-icon ${tone}`}>{icon}</span>

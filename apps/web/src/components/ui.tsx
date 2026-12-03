@@ -15,6 +15,7 @@ export function StatusChip({ status }: { status: string }) {
 function statusLabelSafe(status: string): string {
   const map: Record<string, string> = {
     open: "待处理",
+    awaiting_answer: "等待你答复",
     decided: "已决策",
     done: "已完成",
     closed: "已关闭",
@@ -115,6 +116,15 @@ export function SaveBar({
   );
 }
 
+const activeModals: HTMLDivElement[] = [];
+
+function topVisibleModal(): HTMLDivElement | undefined {
+  for (let index = activeModals.length - 1; index >= 0; index--) {
+    const dialog = activeModals[index];
+    if (!dialog.closest("[hidden], [inert]") && dialog.getClientRects().length > 0) return dialog;
+  }
+}
+
 export function Modal({
   title,
   children,
@@ -133,16 +143,22 @@ export function Modal({
   onCloseRef.current = onClose;
 
   useEffect(() => {
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const dialog = dialogRef.current;
-    const focusable = () =>
-      dialog
-        ? [...dialog.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter(
-            (node) => !node.hasAttribute("disabled"),
-          )
-        : [];
-    focusable()[0]?.focus();
+    if (!dialog) return;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusable = () => [...dialog.querySelectorAll<HTMLElement>(
+      "button, a[href], input, select, textarea, details > summary:first-of-type, [tabindex]",
+    )].filter((node) =>
+      !node.matches(":disabled") &&
+      !node.closest("[inert]") &&
+      (!node.hasAttribute("tabindex") || node.tabIndex >= 0) &&
+      node.getClientRects().length > 0 &&
+      getComputedStyle(node).visibility === "visible",
+    );
+    activeModals.push(dialog);
+    (focusable()[0] ?? dialog).focus();
     const onKey = (event: KeyboardEvent) => {
+      if (topVisibleModal() !== dialog || event.defaultPrevented) return;
       if (event.key === "Escape") {
         event.preventDefault();
         onCloseRef.current();
@@ -153,7 +169,10 @@ export function Modal({
       if (nodes.length === 0) return;
       const first = nodes[0];
       const last = nodes[nodes.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
+      if (!nodes.some((node) => node === document.activeElement)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      } else if (event.shiftKey && document.activeElement === first) {
         event.preventDefault();
         last.focus();
       } else if (!event.shiftKey && document.activeElement === last) {
@@ -164,7 +183,12 @@ export function Modal({
     document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("keydown", onKey);
-      previous?.focus();
+      const index = activeModals.indexOf(dialog);
+      const visible = topVisibleModal();
+      const hasNewerModal = visible && activeModals.indexOf(visible) > index;
+      activeModals.splice(index, 1);
+      const top = topVisibleModal();
+      if (!hasNewerModal && previous?.isConnected && (!top || top.contains(previous))) previous.focus();
     };
   }, []);
 
@@ -178,6 +202,7 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-label={title}
+        tabIndex={-1}
       >
         <header>
           <h3>{title}</h3>
@@ -276,7 +301,8 @@ export function Field({
   className?: string;
 }) {
   const generatedId = useId();
-  const bound = bindFieldControl(children, generatedId);
+  const errorId = error ? `${generatedId}-error` : undefined;
+  const bound = bindFieldControl(children, generatedId, errorId);
   return (
     <div className={`field ${className ?? ""}`.trim()}>
       <div className="field-label">
@@ -288,21 +314,27 @@ export function Field({
         ) : null}
       </div>
       {bound}
-      {error ? <div className="hint" style={{ color: "var(--danger, #b42318)" }}>{error}</div> : null}
+      {error ? <div id={errorId} className="hint field-error">{error}</div> : null}
       {hint ? <div className="hint">{hint}</div> : null}
     </div>
   );
 }
 
-function bindFieldControl(children: ReactNode, id: string): ReactNode {
+function bindFieldControl(children: ReactNode, id: string, errorId?: string): ReactNode {
   let bound = false;
   return Children.map(children, (child) => {
     if (bound || !isValidElement(child)) return child;
     const type = child.type;
     if (type !== "input" && type !== "select" && type !== "textarea") return child;
     bound = true;
-    const props = child.props as { id?: string };
-    return cloneElement(child as ReactElement<{ id?: string }>, { id: props.id ?? id });
+    type ControlProps = { id?: string; "aria-invalid"?: boolean; "aria-describedby"?: string };
+    const control = child as ReactElement<ControlProps>;
+    const props: ControlProps = { id: control.props.id ?? id };
+    if (errorId) {
+      props["aria-invalid"] = true;
+      props["aria-describedby"] = [control.props["aria-describedby"], errorId].filter(Boolean).join(" ");
+    }
+    return cloneElement(control, props);
   });
 }
 
