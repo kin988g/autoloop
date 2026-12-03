@@ -19,6 +19,19 @@ async function until(check: () => boolean) {
   }
 }
 
+async function openOutbox(file: string): Promise<DatabaseSync> {
+  const deadline = Date.now() + 8000;
+  for (;;) {
+    try {
+      return new DatabaseSync(file, { timeout: 200 });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      if (!/locked|busy/i.test(message) || Date.now() >= deadline) throw error;
+      await delay(20);
+    }
+  }
+}
+
 async function kill(worker: ChildProcess) {
   if (worker.exitCode !== null || worker.signalCode !== null) return;
   const exited = once(worker, "exit");
@@ -96,9 +109,17 @@ for (const scenario of [
         worker = launch();
       }
       offline = false;
-      const outbox = new DatabaseSync(join(workerDir, "results.sqlite"));
+      const outbox = await openOutbox(join(workerDir, "results.sqlite"));
       try {
-        await until(() => outbox.prepare("SELECT count(*) AS n FROM results").get()?.n === 0);
+        await until(() => {
+          try {
+            return outbox.prepare("SELECT count(*) AS n FROM results").get()?.n === 0;
+          } catch (error) {
+            const message = error instanceof Error ? error.message : "";
+            if (/locked|busy/i.test(message)) return false;
+            throw error;
+          }
+        });
       } finally {
         outbox.close();
       }
