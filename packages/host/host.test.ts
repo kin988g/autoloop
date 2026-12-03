@@ -57,6 +57,44 @@ after(() => {
 });
 
 describe("host HTTP API", () => {
+  it("reuses pending and active manual runs in the same lane when requested", async () => {
+    const fallbackLaneRule = { ...rule, name: "fallback", laneKey: "rule" };
+    const { client, runtime } = await boot({ rules: [rule, fallbackLaneRule] });
+    const start = (issue: string) => client.runRule(rule.name, { issue }, { reuseActive: true });
+    const submissions = await Promise.all([start("11"), start("11"), start("11")]);
+    const runId = submissions[0].runId;
+    assert.ok(runId);
+    assert.ok(submissions.every((result) => result.runId === runId));
+    assert.equal(submissions.filter((result) => result.reused).length, 2);
+    assert.equal(runtime.view.events.length, 1);
+    assert.equal(runtime.view.runs.length, 1);
+
+    const work = await client.getWork({ worker: "w", capacity: 1 });
+    assert.ok(work.job);
+    assert.equal(work.job.runId, runId);
+    assert.equal((await start("11")).runId, runId);
+    await client.started(runId, { runToken: work.job.runToken });
+    assert.deepEqual(await start("11"), { ok: true, runId, reused: true });
+    assert.equal(runtime.view.events.length, 1);
+
+    const otherLane = await start("12");
+    assert.ok(otherLane.runId);
+    assert.notEqual(otherLane.runId, runId);
+    const legacy = await client.runRule(rule.name, { issue: "11" });
+    assert.ok(legacy.runId);
+    assert.notEqual(legacy.runId, runId);
+    await client.cancel(legacy.runId);
+    await client.result(runId, { outcome: "done", runToken: work.job.runToken });
+    const next = await start("11");
+    assert.ok(next.runId);
+    assert.notEqual(next.runId, runId);
+    assert.equal(next.reused, undefined);
+
+    const fallback = runtime.runRuleIfIdle(fallbackLaneRule.name);
+    assert.ok(fallback.runId);
+    assert.deepEqual(runtime.runRuleIfIdle(fallbackLaneRule.name, null), { runId: fallback.runId, reused: true });
+  });
+
   it("serves healthz, CORS preflight, config, rules, and secrets", async () => {
     const { client, server, dataDir } = await boot({ rules: [rule] });
     const health = await client.healthz();

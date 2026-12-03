@@ -604,8 +604,12 @@ export class HubServer {
       }
       if (action === "run") {
         const body = parseJson(bodyText) as Record<string, unknown>;
-        const result = this.runtime.runRule(name, body);
-        send(res, 200, { ok: true, runId: result.runId });
+        if (url.searchParams.get("reuseActive") === "1") {
+          send(res, 200, { ok: true, ...this.runtime.runRuleIfIdle(name, body) });
+        } else {
+          const result = this.runtime.runRule(name, body);
+          send(res, 200, { ok: true, runId: result.runId });
+        }
         return;
       }
     }

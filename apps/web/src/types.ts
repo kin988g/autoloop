@@ -210,6 +210,7 @@ export interface CancelRunResult {
 export interface RuleActionResult {
   ok: boolean;
   runId?: string;
+  reused?: boolean;
 }
 
 export interface SecretKey {

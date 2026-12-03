@@ -248,11 +248,12 @@ export const api = {
     }),
 
   runRule: (name: string) =>
-    request(`/v1/rules/${encodeURIComponent(name)}/run`, {
+    request(`/v1/rules/${encodeURIComponent(name)}/run?reuseActive=1`, {
       method: "POST",
       parse: (raw): RuleActionResult => ({
         ok: isRecord(raw) ? asBoolean(raw.ok, true) : true,
         runId: isRecord(raw) ? asOptionalString(raw.runId) : undefined,
+        reused: isRecord(raw) && raw.reused === true,
       }),
     }),
 

@@ -159,6 +159,7 @@ In local dev mode, if `Authorization: Bearer <key>` is omitted on loopback, `own
 - `GET /v1/rules` -> `{ rules: Rule[], error?: string }`
 - `PUT /v1/rules` -> body `{ rules: Rule[] }` -> `{ ok: true, rules: Rule[] }` (validates & persists `rules.json`, reloads cron)
 - `POST /v1/rules/:name/pause` | `resume` | `run` -> `{ ok: true, runId? }`
+- `POST /v1/rules/:name/run?reuseActive=1` -> `{ ok: true, runId?, reused? }`. If the same rule and lane already have a queued, claimed, or running job, returns its ID with `reused: true` and records no new event.
 - `GET /v1/secrets` -> `{ keys: Array<{ name: string; configured: boolean }> }` (NEVER return raw values)
 - `PUT /v1/secrets` -> body `{ set?: Record<string, string>, unset?: string[] }` -> `{ ok: true, keys: ... }`
 

@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { decide, buildJob, DecisionError, type DecisionInput } from "../kernel/decide.ts";
 import { emptyView, evolve, ProjectionChanges, replay } from "../kernel/evolve.ts";
 import { nextCronAt } from "../kernel/cron.ts";
-import { ruleByName } from "../kernel/rules.ts";
+import { findActiveRun, findQueuedRun, resolveLane, ruleByName } from "../kernel/rules.ts";
 import type {
   AppConfig,
   Card,
@@ -478,6 +478,18 @@ export class Runtime {
     const { facts, view } = this.commit({ type: "manual", ruleName, payload }, now);
     const queued = facts.find((fact) => fact.type === "run.queued");
     return { facts, view, runId: queued && queued.type === "run.queued" ? queued.run.id : undefined };
+  }
+
+  runRuleIfIdle(ruleName: string, payload?: unknown) {
+    const rule = ruleByName(this.view.rules, ruleName);
+    if (!rule) throw new DecisionError("not_found", `rule not found: ${ruleName}`);
+    const runPayload = payload ?? { rule: ruleName };
+    const lane = resolveLane(rule, { payload: runPayload });
+    const runs = this.view.runs;
+    const existing = findActiveRun(runs, ruleName, lane) ?? findQueuedRun(runs, ruleName, lane);
+    if (existing) return { runId: existing.id, reused: true };
+    // Check and queue in the same synchronous turn so concurrent requests share the run.
+    return { runId: this.runRule(ruleName, runPayload).runId };
   }
 
   tick(now = this.now()) {

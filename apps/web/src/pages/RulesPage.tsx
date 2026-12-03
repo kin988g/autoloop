@@ -11,6 +11,7 @@ import {
   CRON_PRESETS,
   cloneRules,
   emptyRule,
+  isActiveRunStatus,
   type AppConfig,
   type Rule,
   type TriggerType,
@@ -88,7 +89,7 @@ function createDraft(rule: Rule, savedName?: string): RuleDraft {
 }
 
 export function RulesPage() {
-  const { rules: serverRules, config, toast, refresh, applyStateRules, openRun } = useHub();
+  const { rules: serverRules, state, config, toast, refresh, applyStateRules, openRun } = useHub();
   const [drafts, setDrafts] = useState(() => cloneRules(serverRules).map((rule) => createDraft(rule, rule.name)));
   const [selectedId, setSelectedId] = useState<number | null>(() => drafts[0]?.id ?? null);
   const [jsonText, setJsonText] = useState("");
@@ -98,6 +99,8 @@ export function RulesPage() {
   const [baseline, setBaseline] = useState(() => JSON.stringify(serverRules));
   const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
   const [pendingRunId, setPendingRunId] = useState<number | null>(null);
+  const runRequests = useRef(new Set<string>());
+  const [submittingRuns, setSubmittingRuns] = useState<ReadonlySet<string>>(() => new Set());
   const [issue, setIssue] = useState<(RuleIssue & { draftId: number }) | null>(null);
   const editorRef = useRef<HTMLElement>(null);
 
@@ -111,6 +114,10 @@ export function RulesPage() {
   const draftRules = drafts.map(({ rule }) => rule);
   const dirty = JSON.stringify(draftRules) !== baseline;
   const selected = drafts.find(({ id }) => id === selectedId);
+  const currentRun = selected && state?.runs.find((run) =>
+    run.ruleName === selected.rule.name && (run.lane ?? "default") === "default" && isActiveRunStatus(run.status),
+  );
+  const submittingRun = selected !== undefined && submittingRuns.has(selected.rule.name);
   const pendingDelete = drafts.find(({ id }) => id === pendingDeleteId);
   const pendingRun = drafts.find(({ id }) => id === pendingRunId);
 
@@ -267,6 +274,11 @@ export function RulesPage() {
   };
 
   const requestRun = (id: number, rule: Rule) => {
+    if (runRequests.current.has(rule.name)) return;
+    if (currentRun) {
+      openRun(currentRun.id);
+      return;
+    }
     if (!dirty && rule.agent.access === "bypassPermissions") {
       setPendingRunId(id);
       return;
@@ -279,21 +291,34 @@ export function RulesPage() {
       toast({ kind: "info", title: "请先保存未提交的规则修改，再执行暂停 / 恢复 / 立即运行" });
       return;
     }
+    if (kind === "run") {
+      if (runRequests.current.has(name)) return;
+      runRequests.current.add(name);
+      setSubmittingRuns(new Set(runRequests.current));
+    }
     try {
       const result =
         kind === "pause" ? await api.pauseRule(name) : kind === "resume" ? await api.resumeRule(name) : await api.runRule(name);
+      const runId = kind === "run" ? result.runId : undefined;
+      const title = kind === "pause" ? "已暂停，下一次调度不会再跑"
+        : kind === "resume" ? "已继续定时"
+        : result.reused ? "已有运行正在排队或执行"
+        : runId ? "已提交运行"
+        : "未创建运行，请确认规则已启用且未暂停";
       toast({
-        kind: "ok",
-        title: kind === "pause" ? "已暂停，下一次调度不会再跑" : kind === "resume" ? "已继续定时" : "已开始运行",
+        kind: kind === "run" && (!runId || result.reused) ? "info" : "ok",
+        title,
         detail: name,
-        action:
-          kind === "run" && result.runId
-            ? { label: "查看这次运行", onClick: () => openRun(result.runId as string) }
-            : undefined,
+        action: runId ? { label: "查看这次运行", onClick: () => openRun(runId) } : undefined,
       });
       await refresh();
     } catch (error) {
       toast({ kind: "error", title: "操作失败", detail: error instanceof ApiError ? error.message : "未知错误" });
+    } finally {
+      if (kind === "run") {
+        runRequests.current.delete(name);
+        setSubmittingRuns(new Set(runRequests.current));
+      }
     }
   };
 
@@ -359,8 +384,8 @@ export function RulesPage() {
                 <div className="rule-editor-header">
                   <h3>{selected.rule.name || "未命名规则"}</h3>
                   <div className="rule-editor-actions">
-                    <button className="btn sm" type="button" onClick={() => requestRun(selected.id, selected.rule)}>
-                      现在运行
+                    <button className="btn sm" type="button" disabled={submittingRun} onClick={() => requestRun(selected.id, selected.rule)}>
+                      {submittingRun ? "提交中…" : currentRun ? "查看当前运行" : "现在运行"}
                     </button>
                     <details
                       className="rule-more"
@@ -616,7 +641,7 @@ function RuleForm({
             />
           </Field>
         ) : null}
-        {rule.trigger.type === "manual" ? <p className="muted">只有点左侧「现在运行」才会跑。</p> : null}
+        {rule.trigger.type === "manual" ? <p className="muted">点击「现在运行」手动启动。</p> : null}
       </div>
 
       <div className="editor-section">

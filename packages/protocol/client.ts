@@ -186,8 +186,11 @@ export class HubClient {
     return this.request<{ ok: true; runId?: string }>("POST", `/v1/rules/${encodeURIComponent(name)}/resume`, { body: {} });
   }
 
-  runRule(name: string, body: Record<string, unknown> = {}) {
-    return this.request<{ ok: true; runId?: string }>("POST", `/v1/rules/${encodeURIComponent(name)}/run`, { body });
+  runRule(name: string, body: Record<string, unknown> = {}, opts?: { reuseActive?: boolean }) {
+    const query = opts?.reuseActive ? "?reuseActive=1" : "";
+    return this.request<{ ok: true; runId?: string; reused?: boolean }>(
+      "POST", `/v1/rules/${encodeURIComponent(name)}/run${query}`, { body },
+    );
   }
 
   getSecrets() {
