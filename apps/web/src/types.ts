@@ -285,6 +285,7 @@ export const WEBHOOK_PRESETS: WebhookPreset[] = ["dingtalk", "wecom", "slack", "
 export const CHANNEL_PRESETS = ["web", "desktop", "feishu", "webhook"] as const;
 
 export const COMMON_SECRET_KEYS = [
+  "DEEPSEEK_API_KEY",
   "FEISHU_WEBHOOK_URL",
   "FEISHU_APP_SECRET",
   "WEBHOOK_URL",

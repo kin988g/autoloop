@@ -1174,3 +1174,80 @@ details.panel summary {
 
 .spin { animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+.rule-assistant-toggle-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: transparent;
+}
+.rule-assistant {
+  min-width: 0;
+  padding: 0;
+  scroll-margin-top: calc(var(--topbar-h) + 16px);
+}
+.rule-list-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.rule-assistant-header {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 16px 18px;
+  border-bottom: 1px solid var(--hairline);
+}
+.rule-assistant-header svg { color: var(--accent); flex-shrink: 0; }
+.rule-assistant-header h3 { margin: 0; }
+.rule-assistant-body {
+  display: grid;
+  gap: 10px;
+  padding: 16px 18px;
+}
+.rule-assistant-body > .btn { justify-self: start; }
+.rule-assistant-body .field, .rule-assistant-body p { margin: 0; }
+.rule-assistant-target { color: var(--text-muted); overflow-wrap: anywhere; }
+.rule-assistant-output { border-top: 1px solid var(--hairline); }
+.rule-assistant-output textarea { min-height: 220px; tab-size: 2; }
+.rule-assistant-output textarea:disabled { opacity: 1; }
+.rule-assistant-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.rule-assistant-valid {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #216E36;
+  font-size: 13px;
+}
+.rule-assistant-diff summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 13px;
+}
+.rule-assistant-change { margin-top: 10px; font-size: 13px; }
+.rule-assistant-change pre {
+  margin: 5px 0 0;
+  padding: 8px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-inset);
+  font: 12px/1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 1101px) and (max-width: 1299px) {
+  .with-rule-assistant { grid-template-columns: 225px minmax(0, 1fr); }
+  .with-rule-assistant .rule-assistant { grid-column: 2; }
+}
+
+@media (min-width: 1300px) {
+  .with-rule-assistant { grid-template-columns: minmax(210px, 0.65fr) minmax(0, 1.25fr) minmax(318px, 1fr); }
+  .with-rule-assistant .editor-card { container-type: inline-size; }
+  @container (max-width: 420px) {
+    .with-rule-assistant .form-grid { grid-template-columns: minmax(0, 1fr); }
+  }
+}

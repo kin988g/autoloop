@@ -4,6 +4,7 @@ import { getSourceAdapter as lookupPluginSource } from "../plugins/sources/index
 import { validateAppConfig, validateReceipt, validateRules } from "../protocol/validate.ts";
 import { DecisionError } from "../kernel/decide.ts";
 import type { Fact } from "../protocol/types.ts";
+import { generateRuleDraft } from "./rule-assistant.ts";
 import { Runtime, type RuntimeOptions } from "./runtime.ts";
 import { defaultWebDist, isApiPath, tryServeStatic } from "./static.ts";
 
@@ -576,6 +577,20 @@ export class HubServer {
     }
     if (method === "GET" && url.pathname === "/v1/rules") {
       send(res, 200, { rules: this.runtime.view.rules, error: this.runtime.rulesError });
+      return;
+    }
+    if (method === "POST" && url.pathname === "/v1/rules/generate") {
+      if (req.headers["sec-fetch-site"] === "cross-site" && !bearer(req)) {
+        send(res, 403, { error: "跨站生成配置需要 Hub 访问令牌。" });
+        return;
+      }
+      const key = this.runtime.secrets.DEEPSEEK_API_KEY?.trim() || process.env.DEEPSEEK_API_KEY;
+      const controller = new AbortController();
+      res.once("close", () => controller.abort());
+      const result = await generateRuleDraft(parseJson(bodyText), key, this.runtime.config, controller.signal);
+      if (controller.signal.aborted) return;
+      if ("error" in result) send(res, result.status, { error: result.error });
+      else send(res, 200, result);
       return;
     }
     if (method === "PUT" && url.pathname === "/v1/rules") {

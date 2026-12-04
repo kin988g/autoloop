@@ -219,6 +219,18 @@ export const api = {
       signal: opts?.signal,
     }),
 
+  generateRule: (description: string, current: unknown, signal?: AbortSignal) =>
+    request("/v1/rules/generate", {
+      method: "POST",
+      body: JSON.stringify({ request: description, current }),
+      signal,
+      timeoutMs: 70_000,
+      parse: (raw) => {
+        if (!isRecord(raw) || !isRecord(raw.rule)) throw new ApiError("Hub 未返回有效的规则草稿。");
+        return raw.rule;
+      },
+    }),
+
   putRules: (rules: Rule[]) =>
     request("/v1/rules", {
       method: "PUT",

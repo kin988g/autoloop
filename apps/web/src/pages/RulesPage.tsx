@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { Plus, Sparkles, Trash2 } from "lucide-react";
 import { isValidTimeZone, parseCron } from "../../../../packages/protocol/cron";
 import { api, ApiError } from "../api";
 import { useHub } from "../context";
@@ -16,6 +16,7 @@ import {
   type Rule,
   type TriggerType,
 } from "../types";
+import { RuleAssistant } from "../components/RuleAssistant";
 import { CronScheduleFields } from "../components/CronScheduleFields";
 import { ConfirmDialog, Empty, Field, HelpTip, SaveBar, StatusChip, Toggle } from "../components/ui";
 import { ruleChannelHelp, ruleHelp, triggerOverview } from "../fieldHelp";
@@ -93,6 +94,7 @@ export function RulesPage() {
   const { rules: serverRules, state, config, toast, refresh, applyStateRules, openRun } = useHub();
   const [drafts, setDrafts] = useState(() => cloneRules(serverRules).map((rule) => createDraft(rule, rule.name)));
   const [selectedId, setSelectedId] = useState<number | null>(() => drafts[0]?.id ?? null);
+  const [assistantOpen, setAssistantOpen] = useState(false);
   const [jsonText, setJsonText] = useState("");
   const [jsonError, setJsonError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -330,12 +332,33 @@ export function RulesPage() {
           <h2>规则编辑</h2>
           <p>规定何时跑、交给哪个 Agent、结果发到哪里。</p>
         </div>
+        <button
+          className={`btn${assistantOpen ? " rule-assistant-toggle-active" : ""}`}
+          type="button"
+          aria-expanded={assistantOpen}
+          aria-controls={assistantOpen ? "rule-assistant" : undefined}
+          onClick={() => {
+            setAssistantOpen(!assistantOpen);
+            if (!assistantOpen && window.matchMedia("(max-width: 1299px)").matches) {
+              requestAnimationFrame(() => {
+                const panel = document.getElementById("rule-assistant");
+                if (!panel) return;
+                const topbarHeight = document.querySelector(".topbar")?.getBoundingClientRect().height ?? 0;
+                panel.style.scrollMarginTop = `${topbarHeight + 16}px`;
+                panel.scrollIntoView({ block: "start" });
+              });
+            }
+          }}
+        >
+          <Sparkles size={16} strokeWidth={1.75} aria-hidden="true" />
+          DeepSeek 助手
+        </button>
       </div>
 
-      <div className="master-detail">
+      <div className={`master-detail${assistantOpen ? " with-rule-assistant" : ""}`}>
           <section className="panel">
-            <div className="toolbar">
-              <input placeholder="搜索规则…" value={query} onChange={(event) => setQuery(event.target.value)} />
+            <div className="toolbar rule-list-toolbar">
+              <input type="text" aria-label="搜索规则" placeholder="搜索规则…" value={query} onChange={(event) => setQuery(event.target.value)} />
               <button className="btn sm primary" onClick={addRule}>
                 <Plus size={14} strokeWidth={1.75} />
                 新增
@@ -428,6 +451,27 @@ export function RulesPage() {
               <Empty>请选择左侧一条规则，或新建规则。</Empty>
             )}
           </section>
+          {assistantOpen && (
+            <RuleAssistant
+              key={selected?.id ?? "new"}
+              current={selected?.rule}
+              validate={(rule) => {
+                const otherNames = new Set(drafts.filter(({ id }) => id !== selectedId).map((draft) => draft.rule.name.trim()));
+                return validateRuleFields(rule, otherNames, config)?.message;
+              }}
+              onApply={(rule) => {
+                if (selected) {
+                  setSelected(() => rule);
+                } else {
+                  const next = createDraft(rule);
+                  setDrafts((previous) => [...previous, next]);
+                  setQuery("");
+                  setSelectedId(next.id);
+                }
+                toast({ kind: "ok", title: "配置已应用到表单", detail: "保存全部规则后生效。" });
+              }}
+            />
+          )}
         </div>
 
       <details
@@ -539,6 +583,7 @@ function RuleForm({
           </Field>
           <Field label="车道字段" help={ruleHelp.laneKey}>
             <input
+              type="text"
               value={rule.laneKey ?? ""}
               onChange={(event) => onChange((current) => ({ ...current, laneKey: event.target.value || undefined }))}
             />
